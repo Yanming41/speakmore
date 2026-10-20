@@ -16,8 +16,8 @@ afterEach(async () => {
   server = undefined;
 });
 
-async function start(refiner) {
-  server = await startServer({ port: 0, refiner, log: silentLog });
+async function start(refiner, { captureContext } = {}) {
+  server = await startServer({ port: 0, refiner, captureContext, log: silentLog });
   return server.port;
 }
 
@@ -243,4 +243,57 @@ test("整理的那一步不做准备（没有 prepare）也照常听写", async 
   const client = await connect(port);
   client.sendJson({ type: "start_audio", audio_id: "p2" });
   assert.equal((await client.next()).K, "audio_session_started");
+});
+
+test("开口时读一次屏幕上下文，整理时交给 refine", async () => {
+  const asked = [];
+  let seen;
+  const port = await start(
+    {
+      refine: async (_audio, options) => {
+        seen = options.context;
+        return "文字";
+      },
+    },
+    {
+      captureContext: async (audioId) => {
+        asked.push(audioId);
+        return { app: "Terminal", screen_text: "Pi agent" };
+      },
+    },
+  );
+  const client = await connect(port);
+  client.sendJson({ type: "start_audio", audio_id: "c1" });
+  assert.equal((await client.next()).K, "audio_session_started");
+  assert.deepEqual(asked, ["c1"]);
+  await sendChunk(client, "c1", 1, ogg("x"));
+  client.sendJson({ type: "end_audio", audio_id: "c1" });
+  await client.next();
+  assert.equal((await client.next()).V.refined_text, "文字");
+  assert.deepEqual(seen, { app: "Terminal", screen_text: "Pi agent" });
+});
+
+test("读上下文出错时照常整理，context 是 null", async () => {
+  let seen = "没调到";
+  const port = await start(
+    {
+      refine: async (_audio, options) => {
+        seen = options.context;
+        return "文字";
+      },
+    },
+    {
+      captureContext: async () => {
+        throw new Error("小帮手不在");
+      },
+    },
+  );
+  const client = await connect(port);
+  client.sendJson({ type: "start_audio", audio_id: "c2" });
+  await client.next();
+  await sendChunk(client, "c2", 1, ogg("x"));
+  client.sendJson({ type: "end_audio", audio_id: "c2" });
+  await client.next();
+  assert.equal((await client.next()).V.refined_text, "文字");
+  assert.equal(seen, null);
 });
