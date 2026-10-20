@@ -379,42 +379,71 @@ func fieldContext(_ field: AXUIElement) -> [String: Any] {
     return result
 }
 
-/// 按界面顺序走一遍窗口，收集看得见的字。到字数、元素数或时间上限就停
-func screenText(in window: AXUIElement, skipping field: AXUIElement?, deadline: Date) -> (text: String, url: String?) {
-    var pieces: [String] = []
+/// 输入框往上一层层的容器，最后一个是窗口。没有输入框时只有窗口
+func ringsAround(_ field: AXUIElement?, in window: AXUIElement) -> [AXUIElement] {
+    guard let field else { return [window] }
+    var rings: [AXUIElement] = []
+    var current = axValue(field, kAXParentAttribute).map { $0 as! AXUIElement }
+    while let element = current, rings.count < 64 {
+        rings.append(element)
+        if CFEqual(element, window) { return rings }
+        current = axValue(element, kAXParentAttribute).map { $0 as! AXUIElement }
+    }
+    // 输入框不在这个窗口里（比如浮在外面的弹层）：附近读完再读整个窗口
+    rings.append(window)
+    return rings
+}
+
+/// 收集窗口里看得见的字，**离输入框近的先读**：先读输入框所在的那一层容器，再往外一层层扩到整个窗口。
+/// 按窗口从上到下读的话，Discord、Slack 左边一长串频道名先把额度占满，读不到正在聊的内容（实测 4000 字全是侧边栏）。
+/// 每一层只按界面顺序走它里面还没走过的部分；一层的字超出剩下的额度时留后面那段——聊天和终端里，
+/// 靠下的是最新的、离光标最近的。到元素数或时间上限就交出已经读到的
+func screenText(in window: AXUIElement, around field: AXUIElement?, deadline: Date) -> (text: String, url: String?) {
     var seen = Set<String>()
-    var total = 0
     var url: String?
-    var queue: [AXUIElement] = [window]
     var visited = 0
-    while !queue.isEmpty && visited < contextNodeLimit && total < contextScreenLimit && Date() < deadline {
-        let element = queue.removeFirst()
-        visited += 1
-        if let field, CFEqual(element, field) { continue }
-        let role = axString(element, kAXRoleAttribute) ?? ""
-        if role == "AXWebArea", url == nil, let found = axValue(element, kAXURLAttribute) {
-            url = (found as? URL)?.absoluteString ?? (found as? String)
-        }
-        if axString(element, kAXSubroleAttribute) == "AXSecureTextField" { continue }
-        if contextTextRoles.contains(role) {
-            let text = role == "AXTextArea"
-                ? axVisibleText(element) ?? axString(element, kAXValueAttribute)
-                : axString(element, kAXValueAttribute) ?? axString(element, kAXTitleAttribute)
-                    ?? axString(element, kAXDescriptionAttribute)
-            if let text {
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    var walked: [AXUIElement] = []
+    if let field { walked.append(field) }
+    var rings: [String] = []
+    var total = 0
+
+    for ring in ringsAround(field, in: window) {
+        guard total < contextScreenLimit, visited < contextNodeLimit, Date() < deadline else { break }
+        var pieces: [String] = []
+        // 深度优先、先左后右，才是界面上从上到下的顺序
+        var stack: [AXUIElement] = [ring]
+        while let element = stack.popLast(), visited < contextNodeLimit, Date() < deadline {
+            // 里面一层已经读过了（输入框本身也算读过：它的字单独放在 field 里）
+            if walked.contains(where: { CFEqual($0, element) }) { continue }
+            visited += 1
+            let role = axString(element, kAXRoleAttribute) ?? ""
+            if role == "AXWebArea", url == nil, let found = axValue(element, kAXURLAttribute) {
+                url = (found as? URL)?.absoluteString ?? (found as? String)
+            }
+            if axString(element, kAXSubroleAttribute) == "AXSecureTextField" { continue }
+            if contextTextRoles.contains(role) {
+                let text = role == "AXTextArea"
+                    ? axVisibleText(element) ?? axString(element, kAXValueAttribute)
+                    : axString(element, kAXValueAttribute) ?? axString(element, kAXTitleAttribute)
+                        ?? axString(element, kAXDescriptionAttribute)
+                let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 // 同一句字在界面上常出现好几次（标题栏、标签页、列表），留一份就够
-                if !trimmed.isEmpty, seen.insert(trimmed).inserted {
-                    pieces.append(trimmed)
-                    total += trimmed.count + 1
-                }
+                if !trimmed.isEmpty, seen.insert(trimmed).inserted { pieces.append(trimmed) }
+            }
+            if let children = axValue(element, kAXChildrenAttribute) as? [AXUIElement] {
+                stack.append(contentsOf: children.reversed())
             }
         }
-        if let children = axValue(element, kAXChildrenAttribute) as? [AXUIElement] {
-            queue.append(contentsOf: children)
-        }
+        walked.append(ring)
+        let text = pieces.joined(separator: "\n")
+        guard !text.isEmpty else { continue }
+        let room = contextScreenLimit - total
+        let kept = text.count > room ? String(text.suffix(room)) : text
+        rings.append(kept)
+        total += kept.count + 1
     }
-    return (String(pieces.joined(separator: "\n").prefix(contextScreenLimit)), url)
+    // 离得远的放前面、近的放后面，读起来仍是由外到里、最后落到输入框旁边
+    return (rings.reversed().joined(separator: "\n"), url)
 }
 
 func captureContext() -> [String: Any] {
@@ -438,7 +467,7 @@ func captureContext() -> [String: Any] {
 
     var screen = (text: "", url: nil as String?)
     if let window {
-        screen = screenText(in: window, skipping: field, deadline: startedAt.addingTimeInterval(contextTimeBudget))
+        screen = screenText(in: window, around: field, deadline: startedAt.addingTimeInterval(contextTimeBudget))
     }
     if let url = screen.url { result["url"] = url }
     if let url = screen.url ?? (result["document"] as? String), isBlockedURL(url) {
