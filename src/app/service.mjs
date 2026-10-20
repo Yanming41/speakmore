@@ -22,6 +22,7 @@ import { startServer, WS_PATH } from "../server/server.mjs";
  * @param {(record: object) => void} [options.onModelCall] 记账：每一次回了话的模型调用（听写和验证 key 都算），
  *   见 ../server/refine/meter.mjs
  * @param {() => void} [options.onLocalModel] 本地模型的状态变了（缺、装载中、装好了、出错）
+ * @param {(audioId: string) => Promise<object | null>} [options.captureContext] 开口时读一次屏幕上下文（server/server.mjs）
  * @param {"auto" | "cpu"} [options.acceleration] 本地模型用不用显卡（设置里的 acceleration），换了调 setAcceleration
  * @param {typeof createModeRefiner} [options.createRefiner] 测试时换成假的
  * @param {typeof startTranscriber} [options.startLocal] 测试时换成假的
@@ -33,6 +34,7 @@ export async function startService({
   models,
   onModelCall,
   onLocalModel = () => {},
+  captureContext = null,
   acceleration: initialAcceleration = "auto",
   createRefiner = createModeRefiner,
   startLocal = startTranscriber,
@@ -144,6 +146,7 @@ export async function startService({
   const server = await startServer({
     port: 0,
     log,
+    captureContext,
     refiner: {
       async refine(audio, options) {
         if (!refiner) throw noKey();

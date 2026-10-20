@@ -58,14 +58,22 @@ export function createClient({
      * 缓存在那边已经没了的话，这一次照原样再发一遍
      * @returns {Promise<{ text: string | null | undefined, problem: object | null, usage: object }>} 见 replyOf
      */
-    async generate({ audio, mimeType, systemPrompt, reminder, signal }) {
+    async generate({ audio, mimeType, systemPrompt, reminder, context = null, signal }) {
       // 不设 temperature。设成 0 时，60 条真实录音里有 10 条成品是坏的（开头多出一个不相干的外文词、
       // 只出了开头一小截、中间一长串下划线），去掉这个设置后同一批降到 5 条，截断和下划线没再出现。
       const send = (prompt) =>
         client.models.generateContent({
           model,
           contents: [
-            { role: "user", parts: [{ inlineData: { mimeType, data: audio.toString("base64") } }, { text: reminder }] },
+            {
+              role: "user",
+              parts: [
+                // 屏幕上下文放在录音前面：先知道场合和屏幕上的词，再听
+                ...(context ? [{ text: context }] : []),
+                { inlineData: { mimeType, data: audio.toString("base64") } },
+                { text: reminder },
+              ],
+            },
           ],
           config: { ...prompt, thinkingConfig: { thinkingLevel }, abortSignal: signal },
         });

@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const PASTE_TIMEOUT_MS = 3_000;
+/** 读上下文的限时。小帮手那边自己 0.4 秒就交卷，这里多给些余量；超时就当没读到，不耽误听写 */
+const CONTEXT_TIMEOUT_MS = 1_500;
 
 /**
  * 小帮手的源码、编好的可执行文件、指纹文件在哪。App 启动时要用，所以放在这一层：
@@ -36,6 +38,8 @@ export function startHelper(command, { args = [], onEvent, log }) {
   const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
   /** 发出去还没回的粘贴请求：id → { resolve, reject, timer } */
   const pending = new Map();
+  /** 发出去还没回的读上下文请求：id → { resolve, timer } */
+  const contexts = new Map();
   let nextId = 1;
   let exited = false;
 
@@ -45,6 +49,12 @@ export function startHelper(command, { args = [], onEvent, log }) {
       reject(error);
     }
     pending.clear();
+    // 读不到上下文不算听写失败，照常整理，只是少了这份参考
+    for (const { resolve, timer } of contexts.values()) {
+      clearTimeout(timer);
+      resolve(null);
+    }
+    contexts.clear();
   };
 
   createInterface({ input: child.stdout }).on("line", (line) => {
@@ -61,6 +71,12 @@ export function startHelper(command, { args = [], onEvent, log }) {
       pending.delete(event.id);
       clearTimeout(request.timer);
       request.resolve({ ok: event.ok, reason: event.reason ?? null });
+    } else if (event.event === "context") {
+      const request = contexts.get(event.id);
+      if (!request) return;
+      contexts.delete(event.id);
+      clearTimeout(request.timer);
+      request.resolve(event.data ?? null);
     } else if (event.event === "error") {
       log.error("helper_error", { message: event.message });
     } else {
@@ -99,6 +115,24 @@ export function startHelper(command, { args = [], onEvent, log }) {
         }, PASTE_TIMEOUT_MS);
         pending.set(id, { resolve, reject, timer });
         child.stdin.write(`${JSON.stringify({ cmd: "paste", id, text })}\n`);
+      });
+    },
+    /**
+     * 读一次前台应用的上下文（应用、窗口、输入框、屏幕上的字，见 native/main.swift）。
+     * 不会失败：小帮手不在、超时，都给 null，听写照常整理。
+     * @returns {Promise<object | null>}
+     */
+    context() {
+      if (exited) return Promise.resolve(null);
+      const id = nextId++;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          contexts.delete(id);
+          log.warn("context_timeout", { id, ms: CONTEXT_TIMEOUT_MS });
+          resolve(null);
+        }, CONTEXT_TIMEOUT_MS);
+        contexts.set(id, { resolve, timer });
+        child.stdin.write(`${JSON.stringify({ cmd: "context", id })}\n`);
       });
     },
     /**

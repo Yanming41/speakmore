@@ -102,6 +102,7 @@ export default {
       acceleration:
         "Whether on-device models use the GPU: auto uses it when there is one and falls back to the CPU if it fails; cpu uses only the CPU (for GPU driver trouble, or to leave the GPU to other programs)",
       barHint: "Whether the hint line above the voice bar (press … to finish · esc to cancel) shows: on or off",
+      context: "Whether to read the current app, window and text field when you start speaking, so the model gets names right: on or off (macOS only; password fields and blocked apps are skipped)",
       theme: "Which theme the windows use",
       language: "Interface language; system follows your Mac",
     },
@@ -157,6 +158,10 @@ export default {
   barHints: {
     on: "Shown",
     off: "Hidden",
+  },
+  contextCaptures: {
+    on: "On",
+    off: "Off",
   },
   localModels: {
     tags: {
@@ -593,6 +598,7 @@ export default {
     modelSource: "Model download source",
     acceleration: "On-device model acceleration",
     barHint: "Hints above the voice bar",
+    context: "Screen context",
     openAtLogin: "Launch at login",
     hotkeyFailed: "Not changed: {reason}",
     themeFailed: "Theme not changed: {reason}",

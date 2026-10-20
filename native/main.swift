@@ -9,10 +9,12 @@
 //             {"event":"pasted","id":1,"ok":true}               贴完了；ok 为 false 时文字留在剪贴板里
 //             {"event":"escape"}                                截着的时候按了 esc
 //             {"event":"click","id":"cancel"}                   截着的时候点了某一块
+//             {"event":"context","id":1,"data":{…}}             读到的上下文（见"读上下文"）
 //   标准输入  {"cmd":"paste","id":1,"text":"…"}
 //             {"cmd":"capture","regions":[{"id":"cancel","x":0,"y":0,"width":28,"height":28}]}
 //                                                               开始截：esc，和这几块（屏幕坐标）里的鼠标点击
 //             {"cmd":"release"}                                 不截了
+//             {"cmd":"context","id":1}                          读一次前台应用的上下文
 // 父进程退出（标准输入关闭）时自己也退出。
 //
 // 热键用 --key 指定，是单独一个修饰键：right_option（默认）、right_command、right_control、fn。
@@ -294,6 +296,163 @@ func parseRegions(_ value: Any?) -> [Region]? {
     return parsed
 }
 
+// MARK: - 读上下文
+//
+// 开口那一刻读一次：前台是哪个应用、哪个窗口、输入框里光标前后写着什么、窗口里看得见哪些字。
+// 交给模型认词用——屏幕上写着 Pi agent，听成"派 agent"时它就知道该写哪个。
+// 原版每秒读一次、录音中也读（docs/06-context-capture-and-privacy.md）；这里只在开口时读一次，够用也少读。
+// 读的是辅助功能接口，和贴字要的是同一项权限。
+
+/// 光标前、后各留多少字；窗口里看得见的字最多留多少
+let contextFieldLimit = 1000
+let contextScreenLimit = 4000
+/// 整次读取的时间上限。有的应用（尤其是网页很长时）一层层问下去会很慢，到点就交出已经读到的
+let contextTimeBudget: TimeInterval = 0.4
+/// 最多走多少个界面元素，防止在巨大的列表里打转
+let contextNodeLimit = 4000
+/// 问单个应用时一次最多等多久。卡住的应用不能把整次读取拖住
+let contextMessagingTimeout: Float = 0.2
+
+/// 这些应用里一个字都不读，只报应用名：密码管理器、钥匙串、系统设置
+let contextBlockedBundles: Set<String> = [
+    "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
+    "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal", "com.apple.keychainaccess",
+    "com.apple.Passwords", "com.apple.systempreferences",
+]
+/// 网址里带这些字的网页不读：网银、支付、登录页
+let contextBlockedURLWords = ["bank", "paypal", "alipay", "stripe.com", "login", "signin", "accounts.google.com",
+                              "1password.com", "bitwarden.com"]
+/// 窗口里这几种元素的字算"看得见的字"
+let contextTextRoles: Set<String> = ["AXStaticText", "AXTextArea", "AXTextField", "AXHeading", "AXLink", "AXCell"]
+
+func axValue(_ element: AXUIElement, _ name: String) -> AnyObject? {
+    var value: AnyObject?
+    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+}
+
+func axString(_ element: AXUIElement, _ name: String) -> String? {
+    (axValue(element, name) as? String).flatMap { $0.isEmpty ? nil : $0 }
+}
+
+func axRange(_ element: AXUIElement, _ name: String) -> CFRange? {
+    guard let value = axValue(element, name), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    var range = CFRange()
+    return AXValueGetValue(value as! AXValue, .cfRange, &range) ? range : nil
+}
+
+/// 长文本框（终端、编辑器）只取看得见的那一段，不然拿到的是整个回滚记录
+func axVisibleText(_ element: AXUIElement) -> String? {
+    guard let range = axRange(element, kAXVisibleCharacterRangeAttribute), range.length > 0 else { return nil }
+    var cfRange = range
+    guard let rangeValue = AXValueCreate(.cfRange, &cfRange) else { return nil }
+    var value: AnyObject?
+    let status = AXUIElementCopyParameterizedAttributeValue(
+        element, kAXStringForRangeParameterizedAttribute as CFString, rangeValue, &value)
+    return status == .success ? value as? String : nil
+}
+
+func isBlockedURL(_ url: String) -> Bool {
+    let lowered = url.lowercased()
+    return contextBlockedURLWords.contains { lowered.contains($0) }
+}
+
+/// 光标前后的字。range 是 UTF-16 位置（辅助功能接口的约定），按字符截，不切坏表情和生僻字
+func fieldContext(_ field: AXUIElement) -> [String: Any] {
+    var result: [String: Any] = [:]
+    if let role = axString(field, kAXRoleAttribute) { result["role"] = role }
+    if axString(field, kAXSubroleAttribute) == "AXSecureTextField" {
+        result["secure"] = true
+        return result
+    }
+    if let selected = axString(field, kAXSelectedTextAttribute) {
+        result["selected"] = String(selected.prefix(contextFieldLimit))
+    }
+    guard let text = axString(field, kAXValueAttribute) else { return result }
+    let utf16 = text.utf16
+    let caret = axRange(field, kAXSelectedTextRangeAttribute)
+        .map { (start: max(0, min($0.location, utf16.count)), end: max(0, min($0.location + $0.length, utf16.count))) }
+        ?? (start: utf16.count, end: utf16.count)
+    let startIndex = String.Index(utf16Offset: caret.start, in: text)
+    let endIndex = String.Index(utf16Offset: caret.end, in: text)
+    result["before"] = String(text[..<startIndex].suffix(contextFieldLimit))
+    result["after"] = String(text[endIndex...].prefix(contextFieldLimit))
+    return result
+}
+
+/// 按界面顺序走一遍窗口，收集看得见的字。到字数、元素数或时间上限就停
+func screenText(in window: AXUIElement, skipping field: AXUIElement?, deadline: Date) -> (text: String, url: String?) {
+    var pieces: [String] = []
+    var seen = Set<String>()
+    var total = 0
+    var url: String?
+    var queue: [AXUIElement] = [window]
+    var visited = 0
+    while !queue.isEmpty && visited < contextNodeLimit && total < contextScreenLimit && Date() < deadline {
+        let element = queue.removeFirst()
+        visited += 1
+        if let field, CFEqual(element, field) { continue }
+        let role = axString(element, kAXRoleAttribute) ?? ""
+        if role == "AXWebArea", url == nil, let found = axValue(element, kAXURLAttribute) {
+            url = (found as? URL)?.absoluteString ?? (found as? String)
+        }
+        if axString(element, kAXSubroleAttribute) == "AXSecureTextField" { continue }
+        if contextTextRoles.contains(role) {
+            let text = role == "AXTextArea"
+                ? axVisibleText(element) ?? axString(element, kAXValueAttribute)
+                : axString(element, kAXValueAttribute) ?? axString(element, kAXTitleAttribute)
+                    ?? axString(element, kAXDescriptionAttribute)
+            if let text {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                // 同一句字在界面上常出现好几次（标题栏、标签页、列表），留一份就够
+                if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                    pieces.append(trimmed)
+                    total += trimmed.count + 1
+                }
+            }
+        }
+        if let children = axValue(element, kAXChildrenAttribute) as? [AXUIElement] {
+            queue.append(contentsOf: children)
+        }
+    }
+    return (String(pieces.joined(separator: "\n").prefix(contextScreenLimit)), url)
+}
+
+func captureContext() -> [String: Any] {
+    let startedAt = Date()
+    guard AXIsProcessTrusted() else { return ["error": "not_trusted"] }
+    guard let app = NSWorkspace.shared.frontmostApplication else { return ["error": "no_frontmost_app"] }
+    var result: [String: Any] = ["app": app.localizedName ?? "", "bundle_id": app.bundleIdentifier ?? ""]
+    if let bundle = app.bundleIdentifier, contextBlockedBundles.contains(bundle) {
+        result["blocked"] = "app"
+        return result
+    }
+    let appElement = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(appElement, contextMessagingTimeout)
+    // Electron 应用（VS Code、Discord、Slack）不主动对外暴露界面，要先跟它说一声。第一次说完要过一会儿才生效
+    AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+
+    let window = axValue(appElement, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
+    if let window, let title = axString(window, kAXTitleAttribute) { result["window_title"] = title }
+    if let window, let document = axString(window, kAXDocumentAttribute) { result["document"] = document }
+    let field = axValue(appElement, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
+
+    var screen = (text: "", url: nil as String?)
+    if let window {
+        screen = screenText(in: window, skipping: field, deadline: startedAt.addingTimeInterval(contextTimeBudget))
+    }
+    if let url = screen.url { result["url"] = url }
+    if let url = screen.url ?? (result["document"] as? String), isBlockedURL(url) {
+        result["blocked"] = "url"
+        result.removeValue(forKey: "window_title")
+        result["ms"] = Int(Date().timeIntervalSince(startedAt) * 1000)
+        return result
+    }
+    if let field { result["field"] = fieldContext(field) }
+    if !screen.text.isEmpty { result["screen_text"] = screen.text }
+    result["ms"] = Int(Date().timeIntervalSince(startedAt) * 1000)
+    return result
+}
+
 // MARK: - 自检（不发按键，只验证剪贴板存取能原样还原）
 
 func selfTest() -> Bool {
@@ -341,7 +500,7 @@ let trusted = mayPrompt
 let listening = listenAllowed && startKeyListener()
 // 先开只听的那个，再开能改事件的这个：后开的排在前面，它吞掉的 esc 不会再被当成"热键加别的键"
 let capture = trusted && startCaptureTap()
-emit(["event": "ready", "listen": listening, "trusted": trusted, "capture": capture])
+emit(["event": "ready", "listen": listening, "trusted": trusted, "capture": capture, "context": true])
 
 Thread.detachNewThread {
     while let line = readLine() {
@@ -366,6 +525,16 @@ Thread.detachNewThread {
             DispatchQueue.main.async { setCapturing(true, regions: parsed) }
         case "release":
             DispatchQueue.main.async { setCapturing(false) }
+        case "context":
+            guard let id = object["id"] as? Int else {
+                emit(["event": "error", "message": "context 需要 id"])
+                continue
+            }
+            // 不占主线程：主线程上跑着按键监听，读慢了系统会把监听停掉
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = captureContext()
+                DispatchQueue.main.async { emit(["event": "context", "id": id, "data": data]) }
+            }
         default:
             emit(["event": "error", "message": "不认识的命令：\(command)"])
         }

@@ -97,6 +97,7 @@ export default {
       acceleration:
         "本机模型用不用显卡：auto 有显卡就用，出问题自动退回 CPU；cpu 只用 CPU（显卡驱动有问题、或者想把显卡让给别的程序时）",
       barHint: "悬浮条上方那行操作提示（再按一下 … 完成 · esc 取消）显示不显示：on 显示，off 不显示",
+      context: "开口时读一次当前应用、窗口和输入框里的文字，交给模型认词：on 读，off 不读（只有 macOS 读得到；密码框和黑名单应用不读）",
       theme: "界面用哪套主题",
       language: "界面用哪种语言；system 是跟随系统",
     },
@@ -151,6 +152,10 @@ export default {
   barHints: {
     on: "显示",
     off: "不显示",
+  },
+  contextCaptures: {
+    on: "读",
+    off: "不读",
   },
   localModels: {
     tags: {
@@ -586,6 +591,7 @@ export default {
     modelSource: "本地模型下载源",
     acceleration: "本机模型加速",
     barHint: "悬浮条操作提示",
+    context: "屏幕上下文",
     openAtLogin: "开机启动",
     hotkeyFailed: "没改成：{reason}",
     themeFailed: "主题没换成：{reason}",

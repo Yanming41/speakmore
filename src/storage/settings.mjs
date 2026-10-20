@@ -55,6 +55,7 @@ const SOURCE_IDS = SOURCES.map((source) => source.id);
 export const ACCELERATIONS = Object.freeze(["auto", "cpu"]);
 /** 悬浮条上方的操作提示（"再按一下 右⌥ 完成 · esc 取消"）显示不显示：熟练了的人嫌它一直挂着（GitHub issue #3） */
 export const BAR_HINTS = Object.freeze(["on", "off"]);
+export const CONTEXT_CAPTURES = Object.freeze(["on", "off"]);
 const THINKING_LEVELS = findProvider("gemini").thinkingLevels;
 const LANGUAGES = [SYSTEM_LOCALE, ...LOCALES.map(({ id }) => id)];
 
@@ -198,6 +199,19 @@ export const SETTINGS = {
       return id;
     },
     label: (value) => msg(`barHints.${value}`),
+  },
+  context: {
+    // 开口时读一次当前应用、窗口和输入框里的文字，跟录音一起交给模型，好认对屏幕上出现过的词。
+    // 只在 macOS 上读得到；密码框和黑名单里的应用不读（native/main.swift）
+    env: "SPEAKMORE_CONTEXT",
+    default: "on",
+    choices: CONTEXT_CAPTURES,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!CONTEXT_CAPTURES.includes(id)) throw oneOf(CONTEXT_CAPTURES);
+      return id;
+    },
+    label: (value) => msg(`contextCaptures.${value}`),
   },
   theme: {
     env: "SPEAKMORE_THEME",

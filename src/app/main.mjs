@@ -1,4 +1,4 @@
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   app,
@@ -252,6 +252,7 @@ async function main() {
           historyChanged();
         },
         onLocalModel: () => localModelChanged(),
+        captureContext: (audioId) => captureContext(audioId),
         acceleration,
       });
   const serverUrl = EXTERNAL_SERVER_URL ?? service.url;
@@ -474,6 +475,37 @@ async function main() {
   // ---------- 按键和贴字 ----------
 
   let helper = null;
+  /** 小帮手会不会读上下文：macOS 的会，Windows 的还不会（它的 ready 里没有 context） */
+  let helperReadsContext = false;
+
+  /**
+   * 开口时读一次屏幕上下文，交给整理用；读到的也存一份在录音旁边（Recordings/<audio_id>.context.json），
+   * 以后拿同一段录音比"带不带上下文"时要用。设置里关了、小帮手不会读，都是 null
+   */
+  async function captureContext(audioId) {
+    const enabled = resolveSettings({ file: PATHS.settingsFile, env: process.env }).context.value === "on";
+    if (!enabled || !helperReadsContext || !helper) return null;
+    const context = await helper.context();
+    if (context === null) return null;
+    // 日志只记读到了哪些、花了多久，不记内容：屏幕上的字是用户的隐私
+    log.info("context_captured", {
+      audio_id: audioId,
+      app: context.bundle_id ?? null,
+      blocked: context.blocked ?? null,
+      error: context.error ?? null,
+      field: Boolean(context.field?.before || context.field?.after),
+      screen_chars: context.screen_text?.length ?? 0,
+      ms: context.ms ?? null,
+    });
+    try {
+      mkdirSync(PATHS.recordingsDir, { recursive: true });
+      writeFileSync(join(PATHS.recordingsDir, `${audioId}.context.json`), JSON.stringify(context));
+    } catch (error) {
+      log.warn("context_save_failed", { audio_id: audioId, error: String(error) });
+    }
+    return context;
+  }
+
   /** 每启动一个小帮手加一；旧的那个退出时发来的事件靠它认出来并丢掉 */
   let helperGeneration = 0;
   /** 小帮手截不截得住 esc 和点击（要辅助功能权限）。截不住时悬浮条不画那两个按钮 */
@@ -490,6 +522,7 @@ async function main() {
   function launchHelper({ prompt }) {
     const generation = ++helperGeneration;
     helperPermissions = null;
+    helperReadsContext = false;
     helperState = "starting";
     setBarControls(false);
     helper = startHelper(helperPaths(app.getAppPath()).binary, {
@@ -506,6 +539,7 @@ async function main() {
       case "ready":
         helperState = "running";
         helperPermissions = { listen: event.listen, trusted: event.trusted };
+        helperReadsContext = event.context === true;
         log.info("helper_ready", { ...helperPermissions, capture: event.capture });
         setBarControls(event.capture === true);
         setupChanged();

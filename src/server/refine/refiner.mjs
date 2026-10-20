@@ -4,6 +4,7 @@ import { toModelError } from "../providers/errors.mjs";
 import { findProvider } from "../providers/index.mjs";
 import { createMeter } from "./meter.mjs";
 import { textFromModelOutput } from "./output.mjs";
+import { formatContext } from "./context-prompt.mjs";
 import { SYSTEM_PROMPT, TASK_REMINDER } from "./prompt.mjs";
 
 // 原生链路：录音直接交给收音频的大模型，一次请求出成品。
@@ -80,10 +81,11 @@ export function createRefiner({
     },
 
     /**
-     * @param {{ mimeType: string, signal?: AbortSignal, audioId?: string }} options audioId：这是哪一次听写，记账时用
+     * @param {{ mimeType: string, signal?: AbortSignal, audioId?: string, context?: object | null }} options
+     *   audioId：这是哪一次听写，记账时用；context：开口时读到的屏幕上下文（context-prompt.mjs），没有就是 null
      * @returns {Promise<string>} 整理好的文字；没有人声时是空字符串
      */
-    async refine(audio, { mimeType, signal, audioId = null }) {
+    async refine(audio, { mimeType, signal, audioId = null, context = null }) {
       try {
         // 只换一次：夹着时间戳要重来时用的是同一份
         const input = audioTypes.includes(mimeType)
@@ -95,6 +97,7 @@ export function createRefiner({
               ...input,
               systemPrompt: SYSTEM_PROMPT,
               reminder: TASK_REMINDER,
+              context: formatContext(context),
               signal: withTimeout(signal),
             }),
           );

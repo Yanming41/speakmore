@@ -19,9 +19,18 @@ const ERROR_DETAIL_MAX_LENGTH = 300;
 /**
  * 启动听写服务。refiner 是"音频进、文字出"的那一步（refine），可以带一个开口时先做准备的 prepare，
  * 由调用方传入，测试时换成假的。
+ * captureContext(audioId) 在开口时读一次屏幕上下文（应用、输入框、屏幕上的字），整理时一起交给模型；
+ * 不传、或者给出 null，就照原样只交录音。
  * @returns {Promise<{ port: number, close: () => Promise<void> }>}
  */
-export function startServer({ host = "127.0.0.1", port, refiner, log, maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES }) {
+export function startServer({
+  host = "127.0.0.1",
+  port,
+  refiner,
+  captureContext = null,
+  log,
+  maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES,
+}) {
   return new Promise((resolve, reject) => {
     const wss = new WebSocketServer({
       host,
@@ -36,7 +45,7 @@ export function startServer({ host = "127.0.0.1", port, refiner, log, maxAudioBy
       wss.on("error", (error) => log.error("server_error", { error: String(error) }));
       resolve({ port: wss.address().port, close: () => closeServer(wss) });
     });
-    wss.on("connection", (socket) => handleConnection(socket, { refiner, log, maxAudioBytes }));
+    wss.on("connection", (socket) => handleConnection(socket, { refiner, captureContext, log, maxAudioBytes }));
   });
 }
 
@@ -53,11 +62,13 @@ function closeServer(wss) {
   return new Promise((resolve, reject) => wss.close((error) => (error ? reject(error) : resolve())));
 }
 
-function handleConnection(socket, { refiner, log, maxAudioBytes }) {
+function handleConnection(socket, { refiner, captureContext, log, maxAudioBytes }) {
   /** 正在收音频的那一次录音；end_audio 之后清空，整理在后台继续 */
   let session = null;
   /** 正在进行的整理，连接断开时用来取消 */
   const refining = new Set();
+  /** 每次录音开口时读的屏幕上下文：audio_id → Promise（读不到时是 null，从不 reject） */
+  const contexts = new Map();
 
   const send = (kind, value) => {
     if (socket.readyState !== WebSocket.OPEN) {
@@ -82,8 +93,22 @@ function handleConnection(socket, { refiner, log, maxAudioBytes }) {
         if (session) {
           // 客户端取消录音时不发 end_audio，直接开始下一次
           log.info("session_abandoned", { audio_id: session.audioId, chunks: session.chunkCount });
+          contexts.delete(session.audioId);
         }
         session = new RecordingSession(message.audioId, { maxTotalBytes: maxAudioBytes });
+        // 开口这一刻读：焦点还在用户要输入的地方。说话的这几秒正好读完，不占整理的时间
+        if (captureContext) {
+          const audioId = message.audioId;
+          contexts.set(
+            audioId,
+            Promise.resolve()
+              .then(() => captureContext(audioId))
+              .catch((error) => {
+                log.warn("context_failed", { audio_id: audioId, error: String(error?.message ?? error) });
+                return null;
+              }),
+          );
+        }
         // 用户开口了：让模型那边先备好要用的东西（Gemini 建提示词缓存），说完整理时就用得上。
         // 不等它；备不好只是这一次贵一点，记一笔就算了
         Promise.resolve()
@@ -112,6 +137,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes }) {
   const finish = async (finished) => {
     const context = { audio_id: finished.audioId, chunks: finished.chunkCount, bytes: finished.totalBytes };
     if (finished.chunkCount === 0) {
+      contexts.delete(finished.audioId);
       log.warn("no_audio", context);
       send(ServerType.PROCESSING_ERROR, {
         audio_id: finished.audioId,
@@ -131,11 +157,14 @@ function handleConnection(socket, { refiner, log, maxAudioBytes }) {
     const abort = new AbortController();
     refining.add(abort);
     const startedAt = performance.now();
+    const screenContext = (await contexts.get(finished.audioId)) ?? null;
+    contexts.delete(finished.audioId);
     try {
       const refinedText = await refiner.refine(finished.merge(), {
         mimeType: finished.mimeType,
         signal: abort.signal,
         audioId: finished.audioId,
+        context: screenContext,
       });
       // 日志只记长度：成品是用户说的话，不该留在日志里
       log.info("refined", {
