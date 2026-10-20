@@ -2,9 +2,9 @@ import { LocalizedError, msg } from "../../i18n/index.mjs";
 import { toWav } from "../audio/transcode.mjs";
 import { toModelError } from "../providers/errors.mjs";
 import { findProvider } from "../providers/index.mjs";
+import { formatContext } from "./context-prompt.mjs";
 import { createMeter } from "./meter.mjs";
 import { textFromModelOutput } from "./output.mjs";
-import { formatContext } from "./context-prompt.mjs";
 import { SYSTEM_PROMPT, TASK_REMINDER } from "./prompt.mjs";
 
 // 原生链路：录音直接交给收音频的大模型，一次请求出成品。

@@ -44,6 +44,7 @@ export const settings = {
   modelSource: { value: "cn", source: "default" },
   acceleration: { value: "auto", source: "default" },
   barHint: { value: "on", source: "default" },
+  context: { value: "on", source: "default" },
   theme: { value: "ink", source: "default" },
   language: { value: "system", source: "default" },
 };

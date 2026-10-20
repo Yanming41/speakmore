@@ -102,7 +102,8 @@ export default {
       acceleration:
         "Whether on-device models use the GPU: auto uses it when there is one and falls back to the CPU if it fails; cpu uses only the CPU (for GPU driver trouble, or to leave the GPU to other programs)",
       barHint: "Whether the hint line above the voice bar (press … to finish · esc to cancel) shows: on or off",
-      context: "Whether to read the current app, window and text field when you start speaking, so the model gets names right: on or off (macOS only; password fields and blocked apps are skipped)",
+      context:
+        "Whether to read the current app, window and text field when you start speaking, so the model gets names right: on or off (macOS only; password fields and blocked apps are skipped)",
       theme: "Which theme the windows use",
       language: "Interface language; system follows your Mac",
     },

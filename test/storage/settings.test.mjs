@@ -47,6 +47,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     modelSource: { value: "cn", source: "default" },
     acceleration: { value: "auto", source: "default" },
     barHint: { value: "on", source: "default" },
+    context: { value: "on", source: "default" },
     theme: { value: "ink", source: "default" },
     language: { value: "system", source: "default" },
   });
