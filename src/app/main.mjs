@@ -677,8 +677,12 @@ async function main() {
         notify(msg("bar.helperStopped", { hotkey: hotkeyName(hotkey) }));
         break;
       case "bar_state":
-        log.info("bar_state", { ...event, event: undefined });
+      case "bar_rebuilt": {
+        // 小帮手的字段 level 是窗口层级，不能盖掉日志自己的 level
+        const { event: name, level, ...rest } = event;
+        log.info(name, { ...rest, ...(level === undefined ? {} : { window_level: level }) });
         break;
+      }
       case "captured":
         // 原生画的条：小帮手按自己画的位置截了这几块。"点了按钮没反应"时先看这条
         log.info("bar_capture", { regions: event.regions });

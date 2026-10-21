@@ -845,6 +845,18 @@ var barView: BarView?
 var barTimer: Timer?
 var barHideWork: DispatchWorkItem?
 
+var barObserving = false
+
+/// 扔掉现在的窗口，下次显示时换一个新的（画面 BarView 留着接着用）。
+/// 系统偶尔会把条的窗口"钉"在某一个桌面上：之后它一直报告不在当前桌面、被挡住，
+/// 怎么往前放都看不见（canJoinAllSpaces 失效了，见日志 bar_state 的 on_active_space）。新开一个窗口就好了
+func dropBarPanel() {
+    guard let panel = barPanel else { return }
+    panel.orderOut(nil)
+    panel.contentView = nil
+    barPanel = nil
+}
+
 func makeBarPanel() -> (BarPanel, BarView) {
     if let panel = barPanel, let view = barView { return (panel, view) }
     let panel = BarPanel(contentRect: CGRect(origin: .zero, size: barPanelSize),
@@ -861,10 +873,12 @@ func makeBarPanel() -> (BarPanel, BarView) {
     panel.hasShadow = false
     // 点不到：鼠标事件穿过去落到下面的应用，焦点不会离开用户的输入框
     panel.ignoresMouseEvents = true
-    let view = BarView(frame: CGRect(origin: .zero, size: barPanelSize))
+    let view = barView ?? BarView(frame: CGRect(origin: .zero, size: barPanelSize))
     panel.contentView = view
     barPanel = panel
     barView = view
+    if barObserving { return (panel, view) }
+    barObserving = true
     // 切了桌面、进出全屏：还在显示的话再往最前面放一次
     NSWorkspace.shared.notificationCenter.addObserver(
         forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
@@ -891,6 +905,8 @@ func barButtonScreenRect(_ id: String) -> CGRect? {
 }
 
 func showBar(view next: String, text: String, hint: [HintPart], controls: Bool) {
+    // 每次从藏着到出来都用新窗口，旧窗口就算被钉在别的桌面上也不影响这一次
+    if next != "hidden", let old = barPanel, !old.isVisible { dropBarPanel() }
     let (panel, view) = makeBarPanel()
     barHideWork?.cancel()
     barHideWork = nil
@@ -942,7 +958,17 @@ func showBar(view next: String, text: String, hint: [HintPart], controls: Bool) 
             guard let panel = barPanel, let view = barView else { return }
             view.needsDisplay = true
             ticks += 1
-            if ticks % 15 == 0, panel.isVisible { panel.orderFrontRegardless() }
+            guard ticks % 15 == 0, panel.isVisible else { return }
+            // 显示到一半被钉到别的桌面上了：换个新窗口摆回原处
+            if !panel.isOnActiveSpace {
+                emit(["event": "bar_rebuilt", "front_app": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""])
+                let frame = panel.frame
+                dropBarPanel()
+                let (fresh, _) = makeBarPanel()
+                fresh.setFrame(frame, display: false)
+                fresh.alphaValue = 1
+            }
+            barPanel?.orderFrontRegardless()
         }
         RunLoop.main.add(timer, forMode: .common)
         barTimer = timer
