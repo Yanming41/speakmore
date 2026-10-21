@@ -20,7 +20,12 @@ let hotkey = initialHotkey;
 const voice = new VoiceSocket(serverUrl);
 const ui = createBarUi({
   document,
-  host: { setVisible: window.speakmore.setBarVisible, capture: window.speakmore.captureBarInput },
+  host: {
+    setVisible: window.speakmore.setBarVisible,
+    capture: window.speakmore.captureBarInput,
+    look: window.speakmore.sendBarLook,
+    wave: window.speakmore.sendBarWave,
+  },
   keycap: keycapOf(hotkey),
   t,
 });
@@ -162,6 +167,7 @@ window.speakmore.onInput((event) => {
 });
 
 window.speakmore.onBarControls(ui.setControls);
+window.speakmore.onBarNative(ui.setNative);
 
 window.speakmore.onNotice((message) => {
   // 权限之类的提醒只在空闲时显示，不打断正在进行的听写

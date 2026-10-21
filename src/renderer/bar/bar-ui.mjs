@@ -21,6 +21,8 @@ const REDUCED_MOTION_MS = 200;
  * @param {(visible: boolean) => void} options.host.setVisible 把悬浮条的窗口显示出来 / 收起来
  * @param {(regions: object[] | null) => void} options.host.capture 开始截 esc 和这几块里的点击
  *   （{ id, x, y, width, height }，窗口里的位置）；null 是不截了
+ * @param {(look: object) => void} [options.host.look] 条由原生小帮手画时（setNative），把要画的样子交出去
+ * @param {(heights: number[]) => void} [options.host.wave] 同上，正在听时每一帧的声波
  * @param {string} options.keycap 热键的短名字，写在提示里
  * @param {Function} options.t 界面语言的翻译函数（src/i18n），提示按它写
  */
@@ -60,6 +62,12 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
   let captured = null;
   /** 到时间把条收起来的定时器 */
   let hideTimer = null;
+  /** 条由原生小帮手画（macOS）：这个页面不显示，样子和声波交给 host.look / host.wave */
+  let native = false;
+  // 原生画时这个窗口藏着，藏着的页面不给 requestAnimationFrame，声波改用定时器一秒 30 帧
+  const requestFrame = (callback) =>
+    native ? window.setTimeout(() => callback(window.performance.now()), 33) : window.requestAnimationFrame(callback);
+  const cancelFrame = (frame) => (native ? window.clearTimeout(frame) : window.cancelAnimationFrame(frame));
 
   function drawWave(heights) {
     for (const [index, bar] of waveBars.entries()) bar.style.setProperty("--h", heights[index].toFixed(3));
@@ -69,10 +77,11 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
     const heights = wave.frame(now);
     // 减弱动态效果时声波还是要动（它在告诉人"听到你了"），只是画得慢
     if (!reducedMotion.matches || now - drawnAt >= REDUCED_MOTION_MS) {
-      drawWave(heights);
+      if (native) host.wave(heights.map((height) => Number(height.toFixed(3))));
+      else drawWave(heights);
       drawnAt = now;
     }
-    waveFrame = window.requestAnimationFrame(animateWave);
+    waveFrame = requestFrame(animateWave);
   }
 
   /** 进了"正在听"从伏着开始一帧一帧画；出来就停下、全部伏着。收起来的时候只停下，照着停下时的样子淡出去 */
@@ -80,11 +89,11 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
     if (view === View.RECORDING) {
       if (waveFrame === null) {
         wave.reset();
-        waveFrame = window.requestAnimationFrame(animateWave);
+        waveFrame = requestFrame(animateWave);
       }
       return;
     }
-    if (waveFrame !== null) window.cancelAnimationFrame(waveFrame);
+    if (waveFrame !== null) cancelFrame(waveFrame);
     waveFrame = null;
     if (view !== View.HIDDEN) drawWave(Array(WAVE_BARS).fill(REST));
   }
@@ -96,6 +105,8 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
         typeof part === "string" ? part : Object.assign(document.createElement("kbd"), { textContent: part.key }),
       ),
     );
+    // 提示、那句话、按钮，哪样变了都会走到这里：原生画的条跟着换
+    if (native) host.look({ view, text: message.textContent, hint: parts, controls });
   }
 
   /** 一个按钮在窗口里的位置。按排版算，不看正在进行的动画：条出现时是从下面浮上来的，量那一刻的位置会偏 */
@@ -124,6 +135,7 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
     view = View.HIDDEN;
     syncCapture();
     syncWave();
+    if (native) host.look({ view, text: "", hint: [], controls });
     // 样子先不换：照着现在的样子淡出去，淡完再把窗口收起来
     body.dataset.shown = "false";
     hideTimer = setTimeout(() => {
@@ -172,6 +184,17 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
       body.dataset.controls = String(enabled);
       if (view !== View.HIDDEN) drawHint();
       syncCapture();
+    },
+
+    /** 条改由原生小帮手画（true），或者回到这个页面自己画（false） */
+    setNative(next) {
+      if (next === native) return;
+      // 正在画的声波用的是旧的那种定时方式，先停下，按新的方式重新开始
+      if (waveFrame !== null) cancelFrame(waveFrame);
+      waveFrame = null;
+      native = next;
+      syncWave();
+      if (view !== View.HIDDEN) drawHint();
     },
 
     /** 设置里开关了操作提示：正显示着的那句当场跟着变 */

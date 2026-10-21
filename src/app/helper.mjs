@@ -171,6 +171,29 @@ export function startHelper(command, { args = [], onEvent, log }) {
     release() {
       if (!exited) child.stdin.write(`${JSON.stringify({ cmd: "release" })}\n`);
     },
+    // 下面四个只有 macOS 的小帮手会（它的 ready 里 bar 为 true）：悬浮条由它原生画，见 native/main.swift 的"悬浮条"
+    /**
+     * 截住 esc 和原生悬浮条上这几个按钮的点击；按钮在哪由小帮手自己算
+     * @param {string[]} ids
+     */
+    captureButtons(ids) {
+      if (!exited) child.stdin.write(`${JSON.stringify({ cmd: "capture", ids })}\n`);
+    },
+    /**
+     * 悬浮条换成这个样子
+     * @param {{ view: string, text: string, hint: Array<string | { key: string }>, controls: boolean }} look
+     */
+    bar(look) {
+      if (!exited) child.stdin.write(`${JSON.stringify({ cmd: "bar", ...look })}\n`);
+    },
+    /** @param {number[]} heights 正在听时声波每根竖条的高度（0–1） */
+    wave(heights) {
+      if (!exited) child.stdin.write(`${JSON.stringify({ cmd: "wave", heights })}\n`);
+    },
+    /** @param {Record<string, string>} colors 主题里悬浮条那一组颜色，#rrggbb */
+    barColors(colors) {
+      if (!exited) child.stdin.write(`${JSON.stringify({ cmd: "colors", bar: colors })}\n`);
+    },
     /** 关掉标准输入，小帮手会自己退出 */
     stop() {
       child.stdin.end();

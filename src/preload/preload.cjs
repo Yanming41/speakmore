@@ -29,6 +29,10 @@ contextBridge.exposeInMainWorld("speakmore", {
   onBarControls: (callback) => ipcRenderer.on("bar:controls", (_event, enabled) => callback(enabled)),
   setBarVisible: (visible) => ipcRenderer.send("bar:set-visible", visible),
   captureBarInput: (regions) => ipcRenderer.send("bar:capture", regions),
+  // 条由原生小帮手画时（macOS）：页面不显示自己，把要画的样子和声波交给主进程转过去
+  onBarNative: (callback) => ipcRenderer.on("bar:native", (_event, native) => callback(native)),
+  sendBarLook: (look) => ipcRenderer.send("bar:look", look),
+  sendBarWave: (heights) => ipcRenderer.send("bar:wave", heights),
   deliver: (payload) => ipcRenderer.invoke("dictation:deliver", payload),
   reportFailure: (payload) => ipcRenderer.invoke("dictation:failed", payload),
 

@@ -10,11 +10,17 @@
 //             {"event":"escape"}                                截着的时候按了 esc
 //             {"event":"click","id":"cancel"}                   截着的时候点了某一块
 //             {"event":"context","id":1,"data":{…}}             读到的上下文（见"读上下文"）
+//             {"event":"captured","regions":[…]}                原生悬浮条：按 ids 截时实际截的位置
 //   标准输入  {"cmd":"paste","id":1,"text":"…"}
 //             {"cmd":"capture","regions":[{"id":"cancel","x":0,"y":0,"width":28,"height":28}]}
 //                                                               开始截：esc，和这几块（屏幕坐标）里的鼠标点击
 //             {"cmd":"release"}                                 不截了
 //             {"cmd":"context","id":1}                          读一次前台应用的上下文
+//             {"cmd":"capture","ids":["cancel","confirm"]}      同上，截原生悬浮条上这几个按钮（位置这里自己算）
+//             {"cmd":"bar","view":"recording","text":"","hint":["按 ",{"key":"⌥"}],"controls":true}
+//                                                               原生悬浮条换成这个样子；view 为 hidden 是收起（见"悬浮条"）
+//             {"cmd":"wave","heights":[0.1,…]}                  正在听时的声波高度
+//             {"cmd":"colors","bar":{"surface":"#1a1a1a",…}}    悬浮条的颜色（主题里"悬浮条"那一组）
 // 父进程退出（标准输入关闭）时自己也退出。
 //
 // 热键用 --key 指定，是单独一个修饰键：right_option（默认）、right_command、right_control、fn。
@@ -547,6 +553,404 @@ func selfTest() -> Bool {
     return wroteText && markedTransient && restored
 }
 
+// MARK: - 悬浮条
+//
+// 说话时屏幕底部那一条，由这里用 AppKit 原生画。原来是 Electron 的窗口，但 Electron 设不全、还会自己改回
+// 窗口的层级和"所有桌面可见"，全屏的应用（比如 Discord）一开就把它盖住。输入法的候选框从来不会被盖住，
+// 因为它是一个非激活的 NSPanel：层级够高、能进全屏空间、显示时不抢焦点。这里照着它做。
+// 该显示成什么样还是 Electron 那边的状态机说了算（src/renderer/bar），它用 bar / wave 命令告诉这里；
+// 这里只管画。窗口本身点不到，两个按钮的点击照旧由上面的"截住点击"那一段截下来。
+
+/// 和 bar.css 对齐的尺寸
+let barPanelSize = CGSize(width: 380, height: 124)
+let barBottomGap: CGFloat = 28
+let barControlSize: CGFloat = 28
+let barMidSize = CGSize(width: 76, height: 22)
+let barGap: CGFloat = 8
+let barPadding: CGFloat = 6
+/// 按钮点得到的范围比看到的圆大一圈（bar-ui.mjs 的 HIT_SLOP）
+let barHitSlop: CGFloat = 6
+let waveBars = 15
+let thinkBars = 11
+
+func colorFromHex(_ hex: String) -> NSColor? {
+    var text = hex.trimmingCharacters(in: .whitespaces)
+    if text.hasPrefix("#") { text.removeFirst() }
+    guard text.count == 6 || text.count == 8, let value = UInt64(text, radix: 16) else { return nil }
+    let shift: UInt64 = text.count == 8 ? 8 : 0
+    let channel = { (at: UInt64) in CGFloat((value >> (at + shift)) & 0xFF) / 255 }
+    let alpha = text.count == 8 ? CGFloat(value & 0xFF) / 255 : 1
+    return NSColor(srgbRed: channel(16), green: channel(8), blue: channel(0), alpha: alpha)
+}
+
+/// 一段提示：普通的字，或者标成键名的一个键
+struct HintPart {
+    let text: String
+    let isKey: Bool
+}
+
+final class BarPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+final class BarView: NSView {
+    /// 主题里"悬浮条"那一组颜色（src/themes），由 colors 命令换掉；这是没收到之前的默认
+    var colors: [String: NSColor] = [
+        "surface": NSColor(white: 0.12, alpha: 1), "edge": NSColor(white: 0.3, alpha: 1),
+        "ink": .white, "muted": NSColor(white: 0.72, alpha: 1), "ghost": NSColor(white: 0.29, alpha: 1),
+        "live": .white, "working": .white, "go": .white, "onGo": NSColor(white: 0.12, alpha: 1),
+        "problem": NSColor(srgbRed: 0.93, green: 0.74, blue: 0.2, alpha: 1),
+    ]
+    var view = "hidden"
+    var text = ""
+    var hint: [HintPart] = []
+    var controls = false
+    var heights: [CGFloat] = []
+    /// 换成现在这个样子的时刻：呼吸、滚动的波、打勾的动画都从这里算
+    var viewSince = Date()
+
+    let messageFont = NSFont.systemFont(ofSize: 13)
+    let hintFont = NSFont.systemFont(ofSize: 11)
+
+    override var isFlipped: Bool { true }
+
+    func color(_ name: String) -> NSColor { colors[name] ?? .white }
+
+    var showsMessage: Bool { view == "notice" || view == "error" }
+
+    func messageText() -> NSAttributedString {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        return NSAttributedString(string: text, attributes: [.font: messageFont, .foregroundColor: color("ink"),
+                                                             .paragraphStyle: style])
+    }
+
+    /// 条（不含上方提示）的大小。一句话的样子最多两行，和 bar.css 一样
+    func barSize() -> CGSize {
+        if showsMessage {
+            let icon: CGFloat = view == "error" ? 16 + barGap : 0
+            let maxText = 300 - 20 - icon
+            let lineHeight = ceil(messageFont.ascender - messageFont.descender + messageFont.leading)
+            let measured = messageText().boundingRect(with: CGSize(width: maxText, height: 1000),
+                                                      options: [.usesLineFragmentOrigin])
+            let width = ceil(min(measured.width, maxText)) + icon + 20 + barPadding * 2
+            let height = max(40, min(ceil(measured.height), lineHeight * 2) + barPadding * 2)
+            return CGSize(width: width, height: height)
+        }
+        if !controls { return CGSize(width: barMidSize.width + 28, height: 40) }
+        return CGSize(width: barControlSize * 2 + barGap * 2 + barMidSize.width + barPadding * 2, height: 40)
+    }
+
+    func barRect() -> CGRect {
+        let size = barSize()
+        return CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: bounds.height - barBottomGap - size.height,
+                      width: size.width, height: size.height)
+    }
+
+    /// 一个按钮在窗口里的位置（只有带按钮的样子才有）
+    func buttonRect(_ id: String) -> CGRect? {
+        guard controls, !showsMessage else { return nil }
+        let bar = barRect()
+        let x = id == "cancel" ? bar.minX + barPadding : bar.maxX - barPadding - barControlSize
+        return CGRect(x: x, y: bar.midY - barControlSize / 2, width: barControlSize, height: barControlSize)
+    }
+
+    func hintText() -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        for part in hint {
+            // 键名用和正文一样的字体加粗：等宽字体里 ⌥ ⌘ 这些符号又小又偏
+            let font = part.isKey ? NSFont.systemFont(ofSize: 11, weight: .semibold) : hintFont
+            result.append(NSAttributedString(string: part.text, attributes: [
+                .font: font, .foregroundColor: part.isKey ? color("ink") : color("muted"),
+            ]))
+        }
+        return result
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard view != "hidden" else { return }
+        let age = Date().timeIntervalSince(viewSince)
+        let bar = barRect()
+
+        if !hint.isEmpty {
+            let text = hintText()
+            let size = text.size()
+            let pill = CGRect(x: ((bounds.width - size.width - 20) / 2).rounded(), y: bar.minY - 6 - ceil(size.height) - 6,
+                              width: ceil(size.width) + 20, height: ceil(size.height) + 6)
+            let path = NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2)
+            color("surface").setFill()
+            path.fill()
+            color("edge").setStroke()
+            path.lineWidth = 1
+            path.stroke()
+            text.draw(at: CGPoint(x: pill.minX + 10, y: pill.minY + 3))
+        }
+
+        // 条的底：浮在任何壁纸上都要看得清，所以带影子和一圈描边
+        let radius = min(20, bar.height / 2)
+        let body = NSBezierPath(roundedRect: bar, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+        shadow.shadowBlurRadius = 18
+        shadow.shadowOffset = CGSize(width: 0, height: -6)
+        shadow.set()
+        color("surface").setFill()
+        body.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        color("edge").setStroke()
+        body.lineWidth = 1
+        body.stroke()
+
+        if showsMessage {
+            var x = bar.minX + barPadding + 10
+            if view == "error" {
+                drawWarning(at: CGPoint(x: x, y: bar.midY - 8))
+                x += 16 + barGap
+            }
+            let height = bar.height - barPadding * 2
+            let measured = messageText().boundingRect(with: CGSize(width: bar.maxX - barPadding - 10 - x, height: height),
+                                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            messageText().draw(with: CGRect(x: x, y: bar.midY - min(measured.height, height) / 2,
+                                            width: bar.maxX - barPadding - 10 - x, height: height),
+                               options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            return
+        }
+
+        // 整理中、完成时两个按钮退场（这时已经取消不了）
+        let leaving = view == "finishing" || view == "done"
+        let controlsAlpha: CGFloat = leaving ? max(0, 1 - CGFloat(age) / 0.2) : 1
+        if controlsAlpha > 0, let cancel = buttonRect("cancel") {
+            drawButton(cancel, fill: color("ghost"), ink: color("ink"), alpha: controlsAlpha, glyph: "cancel")
+        }
+        if controlsAlpha > 0, let confirm = buttonRect("confirm") {
+            // 打开麦克风时"完成"先暗着，这时点不动
+            drawButton(confirm, fill: color("go"), ink: color("onGo"),
+                       alpha: controlsAlpha * (view == "starting" ? 0.35 : 1), glyph: "confirm")
+        }
+
+        let mid = CGRect(x: bar.midX - barMidSize.width / 2, y: bar.midY - barMidSize.height / 2,
+                         width: barMidSize.width, height: barMidSize.height)
+        switch view {
+        case "starting":
+            // 还没有声音：伏着的一排小点，一明一暗
+            let phase = (1 - cos(age * .pi)) / 2
+            drawWave(in: mid, heights: [], alpha: 1 - 0.7 * CGFloat(phase))
+        case "recording":
+            drawWave(in: mid, heights: heights, alpha: 1)
+        case "finishing":
+            drawThink(in: mid, time: age)
+        case "done":
+            drawTick(in: mid, progress: min(1, CGFloat(age) / 0.38))
+        default:
+            break
+        }
+    }
+
+    func drawButton(_ rect: CGRect, fill: NSColor, ink: NSColor, alpha: CGFloat, glyph: String) {
+        fill.withAlphaComponent(fill.alphaComponent * alpha).setFill()
+        NSBezierPath(ovalIn: rect).fill()
+        // 图标是 14×14 的，摆在圆的正中间（bar.html 里的 svg）
+        let origin = CGPoint(x: rect.midX - 7, y: rect.midY - 7)
+        let point = { (x: CGFloat, y: CGFloat) in CGPoint(x: origin.x + x, y: origin.y + y) }
+        let path = NSBezierPath()
+        if glyph == "cancel" {
+            path.move(to: point(3, 3))
+            path.line(to: point(11, 11))
+            path.move(to: point(11, 3))
+            path.line(to: point(3, 11))
+        } else {
+            path.move(to: point(2.5, 7.5))
+            path.line(to: point(5.5, 10.5))
+            path.line(to: point(11.5, 3.5))
+        }
+        path.lineWidth = 2.2
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        ink.withAlphaComponent(alpha).setStroke()
+        path.stroke()
+    }
+
+    /// 声波：15 根 2 像素宽的竖条，间隔 2。heights 是每根占的高度比例（wave.mjs 算的），没给就是伏着
+    func drawWave(in rect: CGRect, heights: [CGFloat], alpha: CGFloat) {
+        var x = rect.midX - CGFloat(waveBars * 4 - 2) / 2
+        color("live").withAlphaComponent(alpha).setFill()
+        for index in 0..<waveBars {
+            let ratio = index < heights.count ? heights[index] : 0.1
+            let height = max(2, min(1, ratio) * rect.height)
+            NSBezierPath(roundedRect: CGRect(x: x, y: rect.midY - height / 2, width: 2, height: height),
+                         xRadius: 1, yRadius: 1).fill()
+            x += 4
+        }
+    }
+
+    /// 整理中：11 根竖条依次起伏，看着是一道匀速滚过去的波（bar.css 的 think 动画）
+    func drawThink(in rect: CGRect, time: TimeInterval) {
+        var x = rect.midX - CGFloat(thinkBars * 6 - 3) / 2
+        color("working").setFill()
+        for index in 0..<thinkBars {
+            let wave = (1 - cos((time + Double(index) * 0.09) / 1.15 * 2 * .pi)) / 2
+            let height = rect.height * (0.2 + 0.58 * CGFloat(wave))
+            NSBezierPath(roundedRect: CGRect(x: x, y: rect.midY - height / 2, width: 3, height: height),
+                         xRadius: 1.5, yRadius: 1.5).fill()
+            x += 6
+        }
+    }
+
+    /// 完成：一笔画出来的勾（bar.html 里的 tick，76×22 的框）
+    func drawTick(in rect: CGRect, progress: CGFloat) {
+        let points = [CGPoint(x: 30, y: 11.5), CGPoint(x: 35.5, y: 17), CGPoint(x: 47, y: 5.5)]
+            .map { CGPoint(x: rect.minX + $0.x, y: rect.minY + $0.y) }
+        let lengths = [hypot(points[1].x - points[0].x, points[1].y - points[0].y),
+                       hypot(points[2].x - points[1].x, points[2].y - points[1].y)]
+        var left = (lengths[0] + lengths[1]) * progress
+        let path = NSBezierPath()
+        path.move(to: points[0])
+        for segment in 0..<2 where left > 0 {
+            let step = min(left, lengths[segment]) / lengths[segment]
+            let from = points[segment]
+            let to = points[segment + 1]
+            path.line(to: CGPoint(x: from.x + (to.x - from.x) * step, y: from.y + (to.y - from.y) * step))
+            left -= lengths[segment]
+        }
+        path.lineWidth = 2.4
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        color("go").setStroke()
+        path.stroke()
+    }
+
+    func drawWarning(at origin: CGPoint) {
+        let point = { (x: CGFloat, y: CGFloat) in CGPoint(x: origin.x + x, y: origin.y + y) }
+        let path = NSBezierPath()
+        path.move(to: point(8, 2.2))
+        path.line(to: point(14.5, 13.5))
+        path.line(to: point(1.5, 13.5))
+        path.close()
+        path.move(to: point(8, 6.6))
+        path.line(to: point(8, 9.8))
+        path.move(to: point(8, 11.6))
+        path.line(to: point(8, 11.7))
+        path.lineWidth = 2
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        color("problem").setStroke()
+        path.stroke()
+    }
+}
+
+var barPanel: BarPanel?
+var barView: BarView?
+var barTimer: Timer?
+var barHideWork: DispatchWorkItem?
+
+func makeBarPanel() -> (BarPanel, BarView) {
+    if let panel = barPanel, let view = barView { return (panel, view) }
+    let panel = BarPanel(contentRect: CGRect(origin: .zero, size: barPanelSize),
+                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    // 屏保那一层：比全屏应用、菜单栏、输入法候选框都高
+    panel.level = .screenSaver
+    // 所有桌面都在、能进别的应用的全屏空间、切桌面时不跟着滑走、不进 ⌘` 的轮换
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    panel.isFloatingPanel = true
+    panel.hidesOnDeactivate = false
+    panel.becomesKeyOnlyIfNeeded = true
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    // 点不到：鼠标事件穿过去落到下面的应用，焦点不会离开用户的输入框
+    panel.ignoresMouseEvents = true
+    let view = BarView(frame: CGRect(origin: .zero, size: barPanelSize))
+    panel.contentView = view
+    barPanel = panel
+    barView = view
+    // 切了桌面、进出全屏：还在显示的话再往最前面放一次
+    NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+    ) { _ in
+        if let panel = barPanel, panel.isVisible { panel.orderFrontRegardless() }
+    }
+    return (panel, view)
+}
+
+/// 摆到鼠标所在那块屏的底部正中（避开程序坞）
+func placeBarPanel(_ panel: NSPanel) {
+    let mouse = NSEvent.mouseLocation
+    let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+    guard let area = screen?.visibleFrame else { return }
+    panel.setFrameOrigin(CGPoint(x: (area.midX - barPanelSize.width / 2).rounded(), y: area.minY))
+}
+
+/// 一个按钮在屏幕上的位置，按事件监听用的坐标（原点在主屏左上角，y 向下）
+func barButtonScreenRect(_ id: String) -> CGRect? {
+    guard let panel = barPanel, let view = barView, let rect = view.buttonRect(id) else { return nil }
+    let onScreen = panel.convertToScreen(view.convert(rect.insetBy(dx: -barHitSlop, dy: -barHitSlop), to: nil))
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+    return CGRect(x: onScreen.minX, y: primaryHeight - onScreen.maxY, width: onScreen.width, height: onScreen.height)
+}
+
+func showBar(view next: String, text: String, hint: [HintPart], controls: Bool) {
+    let (panel, view) = makeBarPanel()
+    barHideWork?.cancel()
+    barHideWork = nil
+    if next == "hidden" {
+        // 照现在的样子淡出去，淡完再收起来
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            panel.animator().alphaValue = 0
+        }
+        let work = DispatchWorkItem {
+            panel.orderOut(nil)
+            view.view = "hidden"
+            barTimer?.invalidate()
+            barTimer = nil
+        }
+        barHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+        return
+    }
+    if view.view != next { view.viewSince = Date() }
+    if next != "recording" { view.heights = [] }
+    view.view = next
+    view.text = text
+    view.hint = hint
+    view.controls = controls
+    view.needsDisplay = true
+    if !panel.isVisible || panel.alphaValue < 1 {
+        if !panel.isVisible {
+            placeBarPanel(panel)
+            panel.alphaValue = 0
+        }
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            panel.animator().alphaValue = 1
+        }
+    }
+    if barTimer == nil {
+        // 动画一秒 30 帧；每半秒再往最前面放一次，就算有别的窗口抢到上面也能拉回来
+        var ticks = 0
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+            guard let panel = barPanel, let view = barView else { return }
+            view.needsDisplay = true
+            ticks += 1
+            if ticks % 15 == 0, panel.isVisible { panel.orderFrontRegardless() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        barTimer = timer
+    }
+}
+
+func parseHint(_ value: Any?) -> [HintPart] {
+    guard let list = value as? [Any] else { return [] }
+    return list.compactMap { item in
+        if let text = item as? String { return HintPart(text: text, isKey: false) }
+        if let object = item as? [String: Any], let key = object["key"] as? String { return HintPart(text: key, isKey: true) }
+        return nil
+    }
+}
+
 // MARK: - 入口
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -576,8 +980,11 @@ let trusted = mayPrompt
 let listening = listenAllowed && startKeyListener()
 // 先开只听的那个，再开能改事件的这个：后开的排在前面，它吞掉的 esc 不会再被当成"热键加别的键"
 let capture = trusted && startCaptureTap()
+// 原生画悬浮条要有 NSApplication：做成不出现在程序坞里的配角应用
+let application = NSApplication.shared
+application.setActivationPolicy(.accessory)
 emit(["event": "ready", "listen": listening, "trusted": trusted, "capture": capture, "context": true,
-      "field": true])
+      "field": true, "bar": true])
 
 Thread.detachNewThread {
     while let line = readLine() {
@@ -594,6 +1001,46 @@ Thread.detachNewThread {
                 continue
             }
             DispatchQueue.main.async { paste(id: id, text: text) }
+        case "capture" where object["ids"] != nil:
+            // 原生画的悬浮条：只说截哪几个按钮，位置这里自己算
+            guard let ids = object["ids"] as? [String] else {
+                emit(["event": "error", "message": "capture 的 ids 要是一组按钮名"])
+                continue
+            }
+            DispatchQueue.main.async {
+                let parsed = ids.compactMap { id in barButtonScreenRect(id).map { Region(id: id, rect: $0) } }
+                setCapturing(true, regions: parsed)
+                // "点了按钮没反应"时先看这条：位置对不对得上屏幕上画的那两个圆
+                emit(["event": "captured", "regions": parsed.map { region -> [String: Any] in
+                    ["id": region.id, "x": region.rect.minX, "y": region.rect.minY,
+                     "width": region.rect.width, "height": region.rect.height]
+                }])
+            }
+        case "bar":
+            guard let view = object["view"] as? String else {
+                emit(["event": "error", "message": "bar 需要 view"])
+                continue
+            }
+            let text = object["text"] as? String ?? ""
+            let hint = parseHint(object["hint"])
+            let controls = object["controls"] as? Bool ?? false
+            DispatchQueue.main.async { showBar(view: view, text: text, hint: hint, controls: controls) }
+        case "wave":
+            let heights = (object["heights"] as? [Double] ?? []).map { CGFloat($0) }
+            DispatchQueue.main.async { barView?.heights = heights }
+        case "colors":
+            let given = object["bar"] as? [String: String] ?? [:]
+            DispatchQueue.main.async {
+                let view = makeBarPanel().1
+                for (name, hex) in given {
+                    guard let color = colorFromHex(hex) else {
+                        emit(["event": "error", "message": "看不懂的颜色 \(name)=\(hex)"])
+                        continue
+                    }
+                    view.colors[name] = color
+                }
+                view.needsDisplay = true
+            }
         case "capture":
             guard let parsed = parseRegions(object["regions"]) else {
                 emit(["event": "error", "message": "capture 需要 regions：一组 { id, x, y, width, height }"])
@@ -629,4 +1076,4 @@ Thread.detachNewThread {
     exit(0)
 }
 
-RunLoop.main.run()
+application.run()

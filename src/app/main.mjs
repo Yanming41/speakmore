@@ -375,6 +375,7 @@ async function main() {
   function reloadTheme() {
     theme = findTheme(resolveSettings({ file: PATHS.settingsFile, env: process.env }).theme.value);
     const css = themeCss(theme);
+    if (helperDrawsBar) helper.barColors(barColors());
     for (const window of BrowserWindow.getAllWindows()) window.webContents.send("theme:changed", css);
     recolorCaptionButtons();
     log.info("theme_changed", { theme: theme.id });
@@ -403,6 +404,11 @@ async function main() {
   nativeTheme.on("updated", recolorCaptionButtons);
 
   // ---------- 悬浮条 ----------
+  // 状态机和录音在这个窗口的页面里（src/renderer/bar）。画在哪分两种：
+  //   macOS：小帮手用 AppKit 原生画（native/main.swift 的"悬浮条"），像输入法的候选框那样压得住全屏应用。
+  //          Electron 的窗口压不住（Discord 全屏时被盖住过，换面板类型、定时重钉都不稳），这时它一直藏着，
+  //          页面把要画的样子和声波通过 bar:look / bar:wave 交过来，这里转给小帮手。
+  //   Windows，或者小帮手不会画（老版本、没起来）：照旧显示这个窗口自己。
 
   function createBar() {
     const { workArea } = screen.getPrimaryDisplay();
@@ -420,17 +426,14 @@ async function main() {
       alwaysOnTop: true,
       // 不能抢焦点：焦点一旦离开用户正在用的输入框，文字就贴不进去了
       focusable: false,
-      // macOS 上做成面板（NSPanel，非激活）：Electron 文档说只有这种窗口能浮在全屏应用上面。
-      // 普通窗口只靠 setVisibleOnAllWorkspaces 时好时坏，Discord 全屏时又被盖住过
-      ...(process.platform === "darwin" ? { type: "panel" } : {}),
-      webPreferences,
+      // 小帮手画条时这个窗口一直藏着：藏着的页面计时器会被放慢到一秒一次，声波就送不出去了
+      webPreferences: { ...webPreferences, backgroundThrottling: false },
     });
     // 整个窗口都点不到，鼠标事件原样落到它下面的应用上。条上的两个按钮不靠这个窗口收点击：
     // 点击一旦落在我们的窗口上，系统就会把我们切到最前面（面板类型的窗口也一样，实测过），输入框照样丢焦点。
     // 所以点击是原生小帮手在事件到达任何窗口之前截下来的，见下面的 bar:capture
     bar.setIgnoreMouseEvents(true);
     bar.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    // 默认的 floating 层比全屏应用低，Discord 全屏时条会被盖住；提到 screen-saver 才压得住
     bar.setAlwaysOnTop(true, "screen-saver");
     bar.loadFile(join(sourceDir, "renderer", "bar", "bar.html"));
     return bar;
@@ -444,45 +447,46 @@ async function main() {
   const notify = (message) => tellBar("notice", message);
   /** 悬浮条上方的操作提示开不开（设置里的 barHint，on / off）。每次现读：被环境变量盖着时是环境变量里的 */
   const currentBarHint = () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).barHint.value;
-  let barPinTimer;
-  /** 把条钉在最顶上：所有桌面（含全屏空间）可见、最高层，并挪回鼠标所在那块屏的底部中间 */
-  const pinBar = () => {
-    // 不跳过进程类型切换：visibleOnFullScreen 正是靠这一下才进得了全屏空间
-    bar.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    bar.setAlwaysOnTop(true, "screen-saver", 1);
-    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const x = Math.round(workArea.x + (workArea.width - BAR_SIZE.width) / 2);
-    const y = workArea.y + workArea.height - BAR_SIZE.height;
-    const now = bar.getBounds();
-    if (now.x !== x || now.y !== y) bar.setBounds({ ...BAR_SIZE, x, y });
-  };
+  /** 条现在在不在屏幕上（不管是谁画的） */
+  let barShown = false;
+  /** 条由小帮手原生画（它的 ready 里 bar 为 true） */
+  let helperDrawsBar = false;
+  /** 主题里悬浮条那一组颜色，交给小帮手画 */
+  const barColors = () => Object.fromEntries(Object.entries(theme.bar).map(([name, value]) => [name, toHex(value)]));
+  /** 告诉页面条由谁画：小帮手画时页面不用自己的窗口，改成把样子和声波交过来 */
+  function setBarDrawer(native) {
+    helperDrawsBar = native;
+    if (native) {
+      bar.hide();
+      helper.barColors(barColors());
+    }
+    tellBar("bar:native", native);
+  }
   ipcMain.on("bar:set-visible", (_event, visible) => {
+    barShown = visible;
     if (visible) {
-      pinBar();
-      bar.showInactive();
-      bar.moveTop();
-      // 显示期间每 300 ms 再钉一次：切全屏空间、别的应用抢层级之后都能拉回来
-      clearInterval(barPinTimer);
-      barPinTimer = setInterval(() => {
-        if (bar.isDestroyed() || !bar.isVisible()) return clearInterval(barPinTimer);
-        pinBar();
-        bar.moveTop();
-      }, 300);
+      if (!helperDrawsBar) bar.showInactive();
       return;
     }
-    clearInterval(barPinTimer);
     bar.hide();
     // 条不在屏幕上时什么都不该截着。页面自己会说"不截了"，这里再说一遍是保险：
     // 万一它漏说了，esc 会一直被吞掉，在哪个应用里都按不出来
     helper.release();
   });
-  // 页面崩了就更没人说"不截了"
+  ipcMain.on("bar:look", (_event, look) => {
+    if (helperDrawsBar) helper.bar(look);
+  });
+  ipcMain.on("bar:wave", (_event, heights) => {
+    if (helperDrawsBar) helper.wave(heights);
+  });
+  // 页面崩了就更没人说"不截了"，条也没人收了
   bar.webContents.on("render-process-gone", (_event, details) => {
     log.error("bar_gone", { reason: details.reason });
     helper.release();
+    if (helperDrawsBar) helper.bar({ view: "hidden", text: "", hint: [], controls: false });
   });
   // 听写进行中，页面让小帮手把 esc 和条上两个按钮的点击截下来（null 是不截了）。
-  // 页面给的是按钮在窗口里的位置，小帮手要的是在屏幕上的位置
+  // 页面给的是按钮在窗口里的位置，小帮手要的是在屏幕上的位置；条是小帮手画的就只说是哪几个按钮
   ipcMain.on("bar:capture", (_event, regions) => {
     if (regions === null) {
       helper.release();
@@ -490,6 +494,10 @@ async function main() {
     }
     if (!Array.isArray(regions)) {
       log.error("bar_capture_invalid", { type: typeof regions });
+      return;
+    }
+    if (helperDrawsBar) {
+      helper.captureButtons(regions.map(({ id }) => id));
       return;
     }
     const origin = bar.getBounds();
@@ -598,6 +606,7 @@ async function main() {
     helperPermissions = null;
     helperReadsContext = false;
     helperReadsField = false;
+    setBarDrawer(false);
     helperState = "starting";
     setBarControls(false);
     helper = startHelper(helperPaths(app.getAppPath()).binary, {
@@ -616,6 +625,7 @@ async function main() {
         helperPermissions = { listen: event.listen, trusted: event.trusted };
         helperReadsContext = event.context === true;
         helperReadsField = event.field === true;
+        setBarDrawer(event.bar === true);
         log.info("helper_ready", { ...helperPermissions, capture: event.capture });
         setBarControls(event.capture === true);
         setupChanged();
@@ -626,7 +636,7 @@ async function main() {
         // 首次引导正在测快捷键、人也正看着它：热键只送到引导窗口。
         // 切到别的应用了就照常听写，不然热键在哪都按不出来，还没有任何提示；
         // 悬浮条在屏幕上（切出去开了一段听写又切回来）时也给条，不然这一段停不下来
-        if (event.event === "hotkey" && hotkeyToOnboarding && onboardingWindow?.isFocused() && !bar.isVisible()) {
+        if (event.event === "hotkey" && hotkeyToOnboarding && onboardingWindow?.isFocused() && !barShown) {
           log.info("key_event", { event: event.event, down: event.down, to: "onboarding" });
           onboardingWindow.webContents.send("onboarding:hotkey", { down: event.down });
           break;
@@ -647,11 +657,17 @@ async function main() {
         break;
       case "exit":
         helperState = "stopped";
+        // 原生的条跟着小帮手没了：之后的提示（下面这句）由页面自己的窗口显示
+        setBarDrawer(false);
         helperPermissions = null;
         setBarControls(false);
         log.error("helper_exited", { code: event.code, signal: event.signal });
         setupChanged();
         notify(msg("bar.helperStopped", { hotkey: hotkeyName(hotkey) }));
+        break;
+      case "captured":
+        // 原生画的条：小帮手按自己画的位置截了这几块。"点了按钮没反应"时先看这条
+        log.info("bar_capture", { regions: event.regions });
         break;
       default:
         log.warn("helper_unknown_event", { event: event.event });
