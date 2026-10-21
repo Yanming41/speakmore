@@ -11,6 +11,7 @@ package main
 // 虚拟键码（WinUser.h）
 const (
 	vkEscape   = 0x1B
+	vkReturn   = 0x0D
 	vkLControl = 0xA2
 	vkRControl = 0xA3
 	vkRMenu    = 0xA5 // 右 Alt

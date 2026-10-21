@@ -47,6 +47,10 @@ func keyboardProc(code int32, wParam, lParam uintptr) uintptr {
 	if code >= 0 {
 		info := (*kbdLLHookStruct)(unsafe.Pointer(lParam))
 		down := wParam == wmKeyDown || wParam == wmSysKeyDown
+		// 修改跟踪要知道用户按没按回车（发出了消息）
+		if down && info.vkCode == vkReturn {
+			enterPresses.Add(1)
+		}
 		if down || wParam == wmKeyUp || wParam == wmSysKeyUp {
 			result := state.onKey(keyInput{vk: info.vkCode, scan: info.scanCode, down: down, ours: info.extraInfo == ourMark})
 			report(result)
@@ -200,6 +204,18 @@ func handle(line []byte) {
 		onUIThread(func() { setCapturing(true, regions) })
 	case "release":
 		onUIThread(func() { setCapturing(false, nil) })
+	case "context":
+		if cmd.ID == nil {
+			emit(event{"event": "error", "message": "context 需要 id"})
+			return
+		}
+		requestContext(*cmd.ID)
+	case "field":
+		if cmd.ID == nil {
+			emit(event{"event": "error", "message": "field 需要 id"})
+			return
+		}
+		requestField(*cmd.ID, cmd.Mark != nil && *cmd.Mark)
 	default:
 		emit(event{"event": "error", "message": "不认识的命令：" + cmd.Cmd})
 	}
@@ -334,7 +350,12 @@ func main() {
 	// --no-prompt 照收不误：Windows 上没有授权框可弹
 	keyboard := installHook(whKeyboardLL, keyboardCallback)
 	listening := keyboard != 0
-	emit(event{"event": "ready", "listen": listening, "trusted": true, "capture": listening})
+	// 读上下文用 UI 自动化，起不来就不报 context、field，父进程不会来问
+	reads := startUIA()
+	if !reads {
+		emit(event{"event": "error", "message": "UI 自动化起不来，读不了上下文"})
+	}
+	emit(event{"event": "ready", "listen": listening, "trusted": true, "capture": listening, "context": reads, "field": reads})
 
 	go func() {
 		scanner := bufio.NewScanner(os.Stdin)

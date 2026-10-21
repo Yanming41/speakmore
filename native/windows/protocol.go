@@ -7,9 +7,13 @@
 //	          {"event":"pasted","id":1,"ok":true}     ok 为 false 时文字留在剪贴板里，reason 说为什么
 //	          {"event":"escape"}
 //	          {"event":"click","id":"cancel"}
+//	          {"event":"context","id":1,"data":{…}}   读到的上下文（uia_windows.go）
+//	          {"event":"field","id":1,"data":{…}}     修改跟踪要的输入框读数
 //	标准输入  {"cmd":"paste","id":1,"text":"…"}
 //	          {"cmd":"capture","regions":[{"id":"cancel","x":0,"y":0,"width":28,"height":28}]}   屏幕上的物理像素
 //	          {"cmd":"release"}
+//	          {"cmd":"context","id":1}
+//	          {"cmd":"field","id":1,"mark":true}
 //
 // 父进程退出（标准输入关闭）时自己也退出。和 macOS 不同的地方：
 //   - Windows 没有"输入监控""辅助功能"这两项权限，listen、trusted 照实报装没装上钩子；
@@ -43,6 +47,7 @@ type command struct {
 	ID      *int            `json:"id"`
 	Text    *string         `json:"text"`
 	Regions json.RawMessage `json:"regions"`
+	Mark    *bool           `json:"mark"`
 }
 
 func parseCommand(line []byte) (command, error) {

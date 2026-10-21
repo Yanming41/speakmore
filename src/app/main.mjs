@@ -518,9 +518,9 @@ async function main() {
   // ---------- 按键和贴字 ----------
 
   let helper = null;
-  /** 小帮手会不会读上下文：macOS 的会，Windows 的还不会（它的 ready 里没有 context） */
+  /** 小帮手会不会读上下文（ready 里的 context）：macOS 读辅助功能接口，Windows 读 UI 自动化；起不来时没有 */
   let helperReadsContext = false;
-  /** 小帮手能不能每秒读输入框（修改跟踪要的 field 命令）：同上，只有 macOS 的会 */
+  /** 小帮手能不能每秒读输入框（修改跟踪要的 field 命令）：同上 */
   let helperReadsField = false;
 
   // 贴字后看用户有没有改（edit-tracker.mjs），改正了的专有名词交给模型认出来、记进词典
