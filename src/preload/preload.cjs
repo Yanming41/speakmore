@@ -85,6 +85,8 @@ contextBridge.exposeInMainWorld("speakmore", {
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("setup:set-open-at-login", enabled),
   setHotkey: (hotkey) => ipcRenderer.invoke("setup:set-hotkey", hotkey),
   setBarHint: (value) => ipcRenderer.invoke("setup:set-bar-hint", value),
+  // 模型页的"上下文"：name 是 screenText / recentCount / dictionaryHint
+  setContextOption: (name, value) => ipcRenderer.invoke("setup:set-context-option", name, value),
 
   // 首次引导
   captureHotkey: (capturing) => ipcRenderer.send("onboarding:capture-hotkey", capturing),

@@ -33,14 +33,18 @@ import { openHistory } from "../storage/history.mjs";
 import { migrateLegacyData } from "../storage/legacy.mjs";
 import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } from "../storage/paths.mjs";
 import { findSnapshots, newTerms } from "../storage/rime.mjs";
+import { limitScreenText } from "../server/refine/context-prompt.mjs";
 import {
   ACCELERATIONS,
+  DICTIONARY_HINTS,
   HOTKEY_IDS,
   hotkeyName,
   overridingEnv,
   patchSettings,
+  RECENT_COUNTS,
   resolveSettings,
   routeOf,
+  SCREEN_TEXT_LIMITS,
   saveSetting,
 } from "../storage/settings.mjs";
 import { toHex } from "../themes/color.mjs";
@@ -102,6 +106,8 @@ const PROVIDER = keyVendorOf(ROUTE) ?? null;
 /** 思考档位只有 Gemini 有；别家用不上时是 null，状态里也不报 */
 const thinkingFor = (provider) => (provider?.thinkingLevels ? SETTINGS.thinking.value : null);
 const WINDOWS = process.platform === "win32";
+/** 模型页"上下文"能调的三项和各自的选项 */
+const CONTEXT_OPTIONS = { screenText: SCREEN_TEXT_LIMITS, recentCount: RECENT_COUNTS, dictionaryHint: DICTIONARY_HINTS };
 /**
  * 菜单栏图标：印章上的五道声波。macOS 上文件名带 Template，系统按菜单栏的深浅反色，@2x 那张由系统自己挑；
  * Windows 的通知区域不会反色，用带颜色的应用图标，.ico 里各个尺寸都有（scripts/build/make-icon.sh）
@@ -263,9 +269,12 @@ async function main() {
         },
         onLocalModel: () => localModelChanged(),
         captureContext: (audioId) => captureContext(audioId),
-        dictionary: () => dictionary.forPrompt(),
-        // 前几次听写先不交给模型：带上以后幻觉明显变多，等设置里能调条数再接回来
-        recent: null,
+        // 交不交、交几条都看设置（模型页的"上下文"），每次整理时现读
+        dictionary: () => (currentSettings().dictionaryHint.value === "on" ? dictionary.forPrompt() : null),
+        recent: () => {
+          const count = Number(currentSettings().recentCount.value);
+          return count > 0 ? recentDictations.list().slice(-count) : null;
+        },
         acceleration,
       });
   const serverUrl = EXTERNAL_SERVER_URL ?? service.url;
@@ -455,6 +464,8 @@ async function main() {
   };
   const notify = (message) => tellBar("notice", message);
   /** 悬浮条上方的操作提示开不开（设置里的 barHint，on / off）。每次现读：被环境变量盖着时是环境变量里的 */
+  /** 现在的设置，每次现读：模型页、命令行改了马上生效 */
+  const currentSettings = () => resolveSettings({ file: PATHS.settingsFile, env: process.env });
   const currentBarHint = () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).barHint.value;
   /** 条现在在不在屏幕上（不管是谁画的） */
   let barShown = false;
@@ -577,10 +588,12 @@ async function main() {
   async function captureContext(audioId) {
     // 又开口了：上一次贴的字不再跟（原版换输入框、开始新听写都会收掉）
     editTracker.stop();
-    const enabled = resolveSettings({ file: PATHS.settingsFile, env: process.env }).context.value === "on";
-    if (!enabled || !helperReadsContext || !helper) return null;
-    const context = await helper.context();
-    if (context === null) return null;
+    const settings = currentSettings();
+    if (settings.context.value !== "on" || !helperReadsContext || !helper) return null;
+    const read = await helper.context();
+    if (read === null) return null;
+    // 屏幕上的字按设置的上限截（模型页的"上下文"）；存下来的、交给模型的都是截过的
+    const context = limitScreenText(read, Number(settings.screenText.value));
     // 日志只记读到了哪些、花了多久，不记内容：屏幕上的字是用户的隐私
     log.info("context_captured", {
       audio_id: audioId,
@@ -589,6 +602,7 @@ async function main() {
       error: context.error ?? null,
       field: Boolean(context.field?.before || context.field?.after),
       screen_chars: context.screen_text?.length ?? 0,
+      screen_chars_read: read.screen_text?.length ?? 0,
       ms: context.ms ?? null,
     });
     try {
@@ -863,6 +877,9 @@ async function main() {
       hotkey: { value: hotkey, choices: HOTKEY_IDS },
       theme: { value: theme.id, choices: THEMES.map(({ id }) => id) },
       barHint: currentBarHint(),
+      contextOptions: Object.fromEntries(
+        Object.entries(CONTEXT_OPTIONS).map(([name, choices]) => [name, { value: currentSettings()[name].value, choices }]),
+      ),
       language: { value: languageSetting, locale },
       // 开机启动登记的是"这个应用"；从终端启动时登记上去的会是 Electron 本身，所以只在装成应用后开放
       openAtLogin: {
@@ -1084,6 +1101,15 @@ async function main() {
     service?.setAcceleration(acceleration);
     setupChanged();
     const variable = overridingEnv("acceleration", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
+  // 模型页"上下文"那三项：存下来就行，下一次听写时现读
+  handle("setup:set-context-option", (_event, name, wanted) => {
+    if (!Object.hasOwn(CONTEXT_OPTIONS, name)) throw new Error(`not a context option: ${name}`);
+    saveSetting(PATHS.settingsFile, name, wanted);
+    log.info("context_option_changed", { name, value: currentSettings()[name].value });
+    setupChanged();
+    const variable = overridingEnv(name, process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
   });
   // 悬浮条上方的操作提示开不开：存下来，开着的悬浮条当场跟着变

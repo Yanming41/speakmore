@@ -57,6 +57,12 @@ export const ACCELERATIONS = Object.freeze(["auto", "cpu"]);
 export const BAR_HINTS = Object.freeze(["on", "off"]);
 export const CONTEXT_CAPTURES = Object.freeze(["on", "off"]);
 export const LEARN_EDITS = Object.freeze(["on", "off"]);
+/** 屏幕上的字最多交给模型多少个（0 是不交，只交应用名和输入框）。太长模型容易照着屏幕乱补词 */
+export const SCREEN_TEXT_LIMITS = Object.freeze(["0", "1000", "3000", "10000"]);
+/** 前几次听写的成品带几条（app/recent-dictations.mjs）。带上以后幻觉明显变多，默认不带 */
+export const RECENT_COUNTS = Object.freeze(["0", "1", "2", "3"]);
+/** 个人词典交不交给模型整理时参考 */
+export const DICTIONARY_HINTS = Object.freeze(["on", "off"]);
 const THINKING_LEVELS = findProvider("gemini").thinkingLevels;
 const LANGUAGES = [SYSTEM_LOCALE, ...LOCALES.map(({ id }) => id)];
 
@@ -226,6 +232,39 @@ export const SETTINGS = {
       return id;
     },
     label: (value) => msg(`learnEdits.${value}`),
+  },
+  screenText: {
+    env: "SPEAKMORE_SCREEN_TEXT",
+    default: "3000",
+    choices: SCREEN_TEXT_LIMITS,
+    parse(value) {
+      const id = value.trim();
+      if (!SCREEN_TEXT_LIMITS.includes(id)) throw oneOf(SCREEN_TEXT_LIMITS);
+      return id;
+    },
+    label: (value) => (value === "0" ? msg("screenTexts.off") : msg("screenTexts.chars", { count: value })),
+  },
+  recentCount: {
+    env: "SPEAKMORE_RECENT_COUNT",
+    default: "0",
+    choices: RECENT_COUNTS,
+    parse(value) {
+      const id = value.trim();
+      if (!RECENT_COUNTS.includes(id)) throw oneOf(RECENT_COUNTS);
+      return id;
+    },
+    label: (value) => (value === "0" ? msg("recentCounts.off") : msg("recentCounts.some", { count: value })),
+  },
+  dictionaryHint: {
+    env: "SPEAKMORE_DICTIONARY_HINT",
+    default: "on",
+    choices: DICTIONARY_HINTS,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!DICTIONARY_HINTS.includes(id)) throw oneOf(DICTIONARY_HINTS);
+      return id;
+    },
+    label: (value) => msg(`dictionaryHints.${value}`),
   },
   theme: {
     env: "SPEAKMORE_THEME",

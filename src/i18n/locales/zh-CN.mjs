@@ -100,6 +100,9 @@ export default {
       context:
         "开口时读一次当前应用、窗口和输入框里的文字，交给模型认词：on 读，off 不读（只有 macOS 读得到；密码框和黑名单应用不读）",
       learn: "贴字后看你有没有改它，改正的专有名词自动记进个人词典：on 学，off 不学（只有 macOS）",
+      screenText: "屏幕上的字最多交给模型多少个：0 不交（只交应用名和输入框），1000、3000、10000。太长模型容易照着屏幕乱补词",
+      recentCount: "前几次听写的成品（10 分钟内）带几条给模型参考：0 到 3。带了容易把上一句的内容写进这一句",
+      dictionaryHint: "个人词典交不交给模型参考：on 交，off 不交（词典照样记）",
       theme: "界面用哪套主题",
       language: "界面用哪种语言；system 是跟随系统",
     },
@@ -158,6 +161,18 @@ export default {
   contextCaptures: {
     on: "读",
     off: "不读",
+  },
+  screenTexts: {
+    off: "不交",
+    chars: "最多 {count} 字",
+  },
+  recentCounts: {
+    off: "不带",
+    some: "{count} 条",
+  },
+  dictionaryHints: {
+    on: "交",
+    off: "不交",
   },
   learnEdits: {
     on: "学",
@@ -332,6 +347,14 @@ export default {
   // 侧栏"模型"一页（renderer/hub/models.mjs）。用词照界面规范的词表（docs/desktop-ui-spec.md）：书面语、短词，
   // 说明写成名词短语、用" · "连起来，不写"能用"这类口语
   plaza: {
+    context: {
+      title: "上下文",
+      lead: "整理时和录音一起交给模型的参考。交得越多，越容易认对屏幕上的词，也越容易照着它们乱补",
+      screenText: "屏幕文字上限",
+      recentCount: "前几次听写",
+      dictionaryHint: "个人词典",
+      failed: "上下文设置未能更改：{reason}",
+    },
     title: "模型",
     search: "搜索模型或厂商",
     modes: { native: "原生识别", local: "转写 + 润色", private: "数据隐私" },

@@ -106,6 +106,9 @@ export default {
         "Whether to read the current app, window and text field when you start speaking, so the model gets names right: on or off (macOS only; password fields and blocked apps are skipped)",
       learn:
         "Whether to watch the text field after pasting and add the names you correct to your dictionary: on or off (macOS only)",
+      screenText: "How many characters of on-screen text go to the model: 0 (none; just the app and text field), 1000, 3000 or 10000. Too much makes the model fill in words from the screen",
+      recentCount: "How many of your recent dictations (last 10 minutes) go to the model as reference: 0 to 3. They can leak into the new text",
+      dictionaryHint: "Whether your dictionary goes to the model as reference: on or off (it still keeps words either way)",
       theme: "Which theme the windows use",
       language: "Interface language; system follows your Mac",
     },
@@ -163,6 +166,18 @@ export default {
     off: "Hidden",
   },
   contextCaptures: {
+    on: "On",
+    off: "Off",
+  },
+  screenTexts: {
+    off: "None",
+    chars: "Up to {count} characters",
+  },
+  recentCounts: {
+    off: "None",
+    some: "{count}",
+  },
+  dictionaryHints: {
     on: "On",
     off: "Off",
   },
@@ -340,6 +355,14 @@ export default {
   },
 
   plaza: {
+    context: {
+      title: "Context",
+      lead: "What goes to the model along with your recording. More helps it get on-screen names right, but also makes it more likely to add words you never said",
+      screenText: "On-screen text limit",
+      recentCount: "Recent dictations",
+      dictionaryHint: "Personal dictionary",
+      failed: "Context setting not changed: {reason}",
+    },
     title: "Models",
     search: "Search models or makers",
     modes: { native: "Native", local: "Transcribe + Polish", private: "Data Privacy" },

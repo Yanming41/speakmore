@@ -3,6 +3,7 @@ import { createDictionary } from "./dictionary.mjs";
 import { createHistory } from "./history.mjs";
 import { createHome } from "./home.mjs";
 import { createModePicker } from "./mode-picker.mjs";
+import { createContextOptions } from "./context-options.mjs";
 import { createModels } from "./models.mjs";
 import { createPresetPicker } from "./preset-picker.mjs";
 import { createSettings, fixTarget } from "./settings.mjs";
@@ -29,6 +30,7 @@ const models = createModels({
     $("mode-picker").showPopover();
   },
 });
+const contextOptions = createContextOptions({ refresh: refreshSetup });
 const presetPicker = createPresetPicker({
   refresh: refreshSetup,
   configureKey: (platform) => {
@@ -91,6 +93,7 @@ async function refreshSetup() {
   renderBanner(setup);
   settings.render(setup);
   models.render(setup);
+  contextOptions.render(setup);
   modePicker.render(setup);
   presetPicker.render(setup);
   return setup;

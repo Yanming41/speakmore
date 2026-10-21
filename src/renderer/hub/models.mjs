@@ -1077,6 +1077,8 @@ export function createModels({ refresh, pickMode }) {
       renderStandby();
       renderGroups();
     });
+    // 上下文只跟整理有关：原生、润色两类下才显示
+    $("context-options").hidden = !["native", "polish"].includes(state.tab);
     indicators.place();
   }
 

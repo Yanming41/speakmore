@@ -372,6 +372,24 @@
   display: none;
 }
 
+/* ---------- 上下文：原生、润色两类下面那几项 ---------- */
+
+.context-options {
+  margin-top: 2.5rem;
+}
+
+.context-title {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: var(--weight-bold);
+}
+
+.context-lead {
+  margin: 0.35rem 0 0.5rem;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
 .plaza-note {
   margin: 2.5rem 0 1rem;
   font-size: var(--text-micro);

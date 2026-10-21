@@ -61,6 +61,17 @@ export function formatRecent(texts) {
   return `<前几次听写>\n${texts.map((text, index) => `${index + 1}. ${text}`).join("\n")}\n</前几次听写>\n${RECENT_RULE}`;
 }
 
+/**
+ * 屏幕上的字只留前 limit 个：小帮手按离输入框由近到远排（native/main.swift 的 screenText），留前面的就是留最近的
+ * @param {object | null} context 小帮手报上来的 data
+ * @param {number} limit 0 是一个字都不留
+ */
+export function limitScreenText(context, limit) {
+  if (!context?.screen_text || context.screen_text.length <= limit) return context;
+  const { screen_text: text, ...rest } = context;
+  return limit > 0 ? { ...rest, screen_text: text.slice(0, limit) } : rest;
+}
+
 /** 屏幕上下文、前几次听写和词典合成交给模型的那一段；都没有时是 null */
 export function formatHints({ context = null, dictionary = null, recent = null } = {}) {
   const parts = [formatContext(context), formatRecent(recent), formatDictionary(dictionary)].filter(Boolean);

@@ -49,6 +49,9 @@ test("没有文件也没有环境变量时全用默认值", () => {
     barHint: { value: "on", source: "default" },
     context: { value: "on", source: "default" },
     learn: { value: "on", source: "default" },
+    screenText: { value: "3000", source: "default" },
+    recentCount: { value: "0", source: "default" },
+    dictionaryHint: { value: "on", source: "default" },
     theme: { value: "ink", source: "default" },
     language: { value: "system", source: "default" },
   });
@@ -94,6 +97,18 @@ test("悬浮条上方的操作提示能关掉（GitHub issue #3）：on 或 off�
     source: "env",
   });
   assert.throws(() => saveSetting(file, "barHint", "hide"), /on \/ off/);
+});
+
+test("上下文三项：屏幕文字只认给的几档，前几次听写 0 到 3 条，词典 on / off", () => {
+  saveSetting(file, "screenText", "1000");
+  saveSetting(file, "recentCount", "2");
+  saveSetting(file, "dictionaryHint", "OFF");
+  const settings = resolveSettings({ file, env: { SPEAKMORE_RECENT_COUNT: "0" } });
+  assert.deepEqual(settings.screenText, { value: "1000", source: "file" });
+  assert.deepEqual(settings.recentCount, { value: "0", source: "env" });
+  assert.deepEqual(settings.dictionaryHint, { value: "off", source: "file" });
+  assert.throws(() => saveSetting(file, "screenText", "500"), /0 \/ 1000 \/ 3000 \/ 10000/);
+  assert.throws(() => saveSetting(file, "recentCount", "4"), /0 \/ 1 \/ 2 \/ 3/);
 });
 
 test("模型：写成 厂商/模型，只写厂商就用它的默认模型；存下来的都是 厂商/模型", () => {

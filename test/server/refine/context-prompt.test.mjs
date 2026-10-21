@@ -7,6 +7,7 @@ import {
   formatDictionary,
   formatHints,
   formatRecent,
+  limitScreenText,
   RECENT_RULE,
 } from "../../../src/server/refine/context-prompt.mjs";
 
@@ -72,4 +73,12 @@ test("三样一起时按 屏幕、前几次听写、词典 排", () => {
     order,
   );
   assert.ok(order[0] >= 0);
+});
+
+test("屏幕文字上限：留离输入框最近的前面那段；0 时整项拿掉；不超的原样", () => {
+  const context = { app: "Discord", screen_text: "近的远的" };
+  assert.deepEqual(limitScreenText(context, 2), { app: "Discord", screen_text: "近的" });
+  assert.deepEqual(limitScreenText(context, 0), { app: "Discord" });
+  assert.equal(limitScreenText(context, 3000), context);
+  assert.equal(limitScreenText(null, 10), null);
 });
