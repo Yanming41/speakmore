@@ -264,7 +264,8 @@ async function main() {
         onLocalModel: () => localModelChanged(),
         captureContext: (audioId) => captureContext(audioId),
         dictionary: () => dictionary.forPrompt(),
-        recent: () => recentDictations.list(),
+        // 前几次听写先不交给模型：带上以后幻觉明显变多，等设置里能调条数再接回来
+        recent: null,
         acceleration,
       });
   const serverUrl = EXTERNAL_SERVER_URL ?? service.url;
