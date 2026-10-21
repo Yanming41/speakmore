@@ -46,6 +46,9 @@ export const settings = {
   barHint: { value: "on", source: "default" },
   context: { value: "on", source: "default" },
   learn: { value: "on", source: "default" },
+  screenText: { value: "3000", source: "default" },
+  recentCount: { value: "0", source: "default" },
+  dictionaryHint: { value: "on", source: "default" },
   theme: { value: "ink", source: "default" },
   language: { value: "system", source: "default" },
 };
