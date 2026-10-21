@@ -420,6 +420,9 @@ async function main() {
       alwaysOnTop: true,
       // 不能抢焦点：焦点一旦离开用户正在用的输入框，文字就贴不进去了
       focusable: false,
+      // macOS 上做成面板（NSPanel，非激活）：Electron 文档说只有这种窗口能浮在全屏应用上面。
+      // 普通窗口只靠 setVisibleOnAllWorkspaces 时好时坏，Discord 全屏时又被盖住过
+      ...(process.platform === "darwin" ? { type: "panel" } : {}),
       webPreferences,
     });
     // 整个窗口都点不到，鼠标事件原样落到它下面的应用上。条上的两个按钮不靠这个窗口收点击：
@@ -443,6 +446,9 @@ async function main() {
   const currentBarHint = () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).barHint.value;
   ipcMain.on("bar:set-visible", (_event, visible) => {
     if (visible) {
+      // 每次显示前重新声明一遍"所有桌面可见 + 最高层"：切过全屏空间后系统可能把层级降回去
+      bar.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      bar.setAlwaysOnTop(true, "screen-saver");
       bar.showInactive();
       return;
     }
