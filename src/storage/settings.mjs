@@ -56,6 +56,7 @@ export const ACCELERATIONS = Object.freeze(["auto", "cpu"]);
 /** 悬浮条上方的操作提示（"再按一下 右⌥ 完成 · esc 取消"）显示不显示：熟练了的人嫌它一直挂着（GitHub issue #3） */
 export const BAR_HINTS = Object.freeze(["on", "off"]);
 export const CONTEXT_CAPTURES = Object.freeze(["on", "off"]);
+export const LEARN_EDITS = Object.freeze(["on", "off"]);
 const THINKING_LEVELS = findProvider("gemini").thinkingLevels;
 const LANGUAGES = [SYSTEM_LOCALE, ...LOCALES.map(({ id }) => id)];
 
@@ -212,6 +213,19 @@ export const SETTINGS = {
       return id;
     },
     label: (value) => msg(`contextCaptures.${value}`),
+  },
+  learn: {
+    // 贴字后看你有没有改它（app/edit-tracker.mjs），改正了专有名词就自动记进个人词典，下次写对。
+    // 只有 macOS 读得到输入框；交给模型的只有贴的那段和改后的那段
+    env: "SPEAKMORE_LEARN",
+    default: "on",
+    choices: LEARN_EDITS,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!LEARN_EDITS.includes(id)) throw oneOf(LEARN_EDITS);
+      return id;
+    },
+    label: (value) => msg(`learnEdits.${value}`),
   },
   theme: {
     env: "SPEAKMORE_THEME",

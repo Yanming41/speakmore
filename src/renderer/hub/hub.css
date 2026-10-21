@@ -580,6 +580,40 @@
   margin-top: 1.5rem;
 }
 
+/* 个人词典：一行一个词，后面小字写常被听成什么；自动学到的打个标记 */
+.dictionary-intro {
+  margin: 0 0 1rem;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.dictionary-form {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.dictionary-form .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.entry.word {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+
+.word-heard {
+  margin-left: 0.75rem;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.word-source {
+  font-size: var(--text-micro);
+  color: var(--ink-2);
+}
+
 .empty-state {
   padding: 4rem 0 2rem;
   text-align: center;

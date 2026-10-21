@@ -23,6 +23,7 @@ import { startServer, WS_PATH } from "../server/server.mjs";
  *   见 ../server/refine/meter.mjs
  * @param {() => void} [options.onLocalModel] 本地模型的状态变了（缺、装载中、装好了、出错）
  * @param {(audioId: string) => Promise<object | null>} [options.captureContext] 开口时读一次屏幕上下文（server/server.mjs）
+ * @param {() => object[]} [options.dictionary] 个人词典，整理时现读（server/server.mjs）
  * @param {"auto" | "cpu"} [options.acceleration] 本地模型用不用显卡（设置里的 acceleration），换了调 setAcceleration
  * @param {typeof createModeRefiner} [options.createRefiner] 测试时换成假的
  * @param {typeof startTranscriber} [options.startLocal] 测试时换成假的
@@ -35,6 +36,7 @@ export async function startService({
   onModelCall,
   onLocalModel = () => {},
   captureContext = null,
+  dictionary = null,
   acceleration: initialAcceleration = "auto",
   createRefiner = createModeRefiner,
   startLocal = startTranscriber,
@@ -147,6 +149,7 @@ export async function startService({
     port: 0,
     log,
     captureContext,
+    dictionary,
     refiner: {
       async refine(audio, options) {
         if (!refiner) throw noKey();
@@ -164,6 +167,16 @@ export async function startService({
 
     get ready() {
       return refiner !== null;
+    },
+
+    /**
+     * 从用户对贴进去的字的修改里学词（refine/refiner.mjs 的 learn）。没有 key、这一路不支持时是 null
+     * @param {{ inserted: string, edited: string }} edit
+     * @param {{ audioId?: string }} [options]
+     */
+    async learn(edit, options) {
+      if (!refiner?.learn) return null;
+      return refiner.learn(edit, options);
     },
 
     /** 正在走的路线 */

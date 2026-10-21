@@ -30,3 +30,24 @@ export function formatContext(context) {
   if (lines.length === 0) return null;
   return `<屏幕上下文>\n${lines.join("\n\n")}\n</屏幕上下文>\n${CONTEXT_RULE}`;
 }
+
+/** 跟在词典后面的规矩：词典是"这些词该怎么写"，不是要写进成品的内容 */
+export const DICTIONARY_RULE =
+  "上面是用户的个人词典。录音里说到这些词（或者听起来像括号里那些说法）时，按词典里的写法写；没说到的不要加进成品。";
+
+/**
+ * 个人词典写成一段话，和屏幕上下文一起放在录音前面。
+ * @param {{ term: string, heard?: string[] }[] | null | undefined} words storage/dictionary.mjs 的 forPrompt
+ * @returns {string | null} 词典是空的时是 null
+ */
+export function formatDictionary(words) {
+  if (!words?.length) return null;
+  const lines = words.map(({ term, heard }) => (heard?.length ? `${term}（常被听成：${heard.join("、")}）` : term));
+  return `<个人词典>\n${lines.join("\n")}\n</个人词典>\n${DICTIONARY_RULE}`;
+}
+
+/** 屏幕上下文和词典合成交给模型的那一段；两样都没有时是 null */
+export function formatHints({ context = null, dictionary = null } = {}) {
+  const parts = [formatContext(context), formatDictionary(dictionary)].filter(Boolean);
+  return parts.length ? parts.join("\n\n") : null;
+}

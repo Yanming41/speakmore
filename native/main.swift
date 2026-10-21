@@ -119,6 +119,8 @@ func paste(id: Int, text: String) {
 // MARK: - 按键监听
 
 var hotkeyIsDown = false
+/// 回车一共按了多少次（主键盘和小键盘）。修改跟踪拿前后两次的差判断"按过回车"
+var enterPresses = 0
 var reportedOtherKey = false
 var eventTap: CFMachPort?
 
@@ -142,6 +144,9 @@ let onKeyEvent: CGEventTapCallBack = { _, type, event, _ in
         }
     case .keyDown:
         reportOtherKeyIfHeld()
+        // 修改跟踪要知道用户按没按回车（发出了消息），见下面的 field 命令
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        if code == 36 || code == 76 { enterPresses += 1 }
     default:
         break
     }
@@ -303,13 +308,15 @@ func parseRegions(_ value: Any?) -> [Region]? {
 // 原版每秒读一次、录音中也读（docs/06-context-capture-and-privacy.md）；这里只在开口时读一次，够用也少读。
 // 读的是辅助功能接口，和贴字要的是同一项权限。
 
-/// 光标前、后各留多少字；窗口里看得见的字最多留多少
-let contextFieldLimit = 1000
-let contextScreenLimit = 4000
-/// 整次读取的时间上限。有的应用（尤其是网页很长时）一层层问下去会很慢，到点就交出已经读到的
-let contextTimeBudget: TimeInterval = 0.4
+/// 光标前留多少字、光标后留多少字、窗口里看得见的字最多留多少。和原版一样（抓包看到光标前截到 5000、
+/// 可见文字截到 10000，docs/06-context-capture-and-privacy.md）
+let contextBeforeLimit = 5000
+let contextAfterLimit = 1000
+let contextScreenLimit = 10000
+/// 整次读取的时间上限。有的应用（尤其是网页很长时）一层层问下去会很慢，到点就交出已经读到的。原版每项 500 ms
+let contextTimeBudget: TimeInterval = 0.5
 /// 最多走多少个界面元素，防止在巨大的列表里打转
-let contextNodeLimit = 4000
+let contextNodeLimit = 8000
 /// 问单个应用时一次最多等多久。卡住的应用不能把整次读取拖住
 let contextMessagingTimeout: Float = 0.2
 
@@ -365,7 +372,7 @@ func fieldContext(_ field: AXUIElement) -> [String: Any] {
         return result
     }
     if let selected = axString(field, kAXSelectedTextAttribute) {
-        result["selected"] = String(selected.prefix(contextFieldLimit))
+        result["selected"] = String(selected.prefix(contextAfterLimit))
     }
     guard let text = axString(field, kAXValueAttribute) else { return result }
     let utf16 = text.utf16
@@ -374,8 +381,8 @@ func fieldContext(_ field: AXUIElement) -> [String: Any] {
         ?? (start: utf16.count, end: utf16.count)
     let startIndex = String.Index(utf16Offset: caret.start, in: text)
     let endIndex = String.Index(utf16Offset: caret.end, in: text)
-    result["before"] = String(text[..<startIndex].suffix(contextFieldLimit))
-    result["after"] = String(text[endIndex...].prefix(contextFieldLimit))
+    result["before"] = String(text[..<startIndex].suffix(contextBeforeLimit))
+    result["after"] = String(text[endIndex...].prefix(contextAfterLimit))
     return result
 }
 
@@ -482,6 +489,46 @@ func captureContext() -> [String: Any] {
     return result
 }
 
+// MARK: - 修改跟踪要的输入框读数
+//
+// 贴完字后父进程每秒问一次（src/app/edit-tracker.mjs）：焦点输入框的全文、能不能编辑、还是不是贴字的那一个、
+// 回车按了几次。mark 为真时把当前焦点框记下来，之后的 same 都和它比。原版也是每秒读一次整框（类 Bm）
+
+/// 跟踪的是哪一个输入框
+var markedField: AXUIElement?
+/// 整框最多带回多少字。再长的框（终端回滚、长文档）比对不出什么，也不该整个读走
+let fieldValueLimit = 20000
+
+func readField(mark: Bool) -> [String: Any] {
+    guard AXIsProcessTrusted() else { return ["error": "not_trusted"] }
+    guard let app = NSWorkspace.shared.frontmostApplication else { return ["error": "no_frontmost_app"] }
+    var result: [String: Any] = ["bundle_id": app.bundleIdentifier ?? "", "app": app.localizedName ?? "",
+                                 "enter": enterPresses]
+    if let bundle = app.bundleIdentifier, contextBlockedBundles.contains(bundle) {
+        result["blocked"] = "app"
+        return result
+    }
+    let appElement = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(appElement, contextMessagingTimeout)
+    guard let field = axValue(appElement, kAXFocusedUIElementAttribute).map({ $0 as! AXUIElement }) else {
+        result["error"] = "no_focused_element"
+        if mark { markedField = nil }
+        return result
+    }
+    if mark { markedField = field }
+    result["same"] = markedField.map { CFEqual($0, field) } ?? false
+    if axString(field, kAXSubroleAttribute) == "AXSecureTextField" {
+        result["secure"] = true
+        return result
+    }
+    var settable = DarwinBoolean(false)
+    result["editable"] = AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success
+        && settable.boolValue
+    let value = (axValue(field, kAXValueAttribute) as? String) ?? ""
+    result["value"] = value.count > fieldValueLimit ? String(value.suffix(fieldValueLimit)) : value
+    return result
+}
+
 // MARK: - 自检（不发按键，只验证剪贴板存取能原样还原）
 
 func selfTest() -> Bool {
@@ -529,7 +576,8 @@ let trusted = mayPrompt
 let listening = listenAllowed && startKeyListener()
 // 先开只听的那个，再开能改事件的这个：后开的排在前面，它吞掉的 esc 不会再被当成"热键加别的键"
 let capture = trusted && startCaptureTap()
-emit(["event": "ready", "listen": listening, "trusted": trusted, "capture": capture, "context": true])
+emit(["event": "ready", "listen": listening, "trusted": trusted, "capture": capture, "context": true,
+      "field": true])
 
 Thread.detachNewThread {
     while let line = readLine() {
@@ -563,6 +611,16 @@ Thread.detachNewThread {
             DispatchQueue.global(qos: .userInitiated).async {
                 let data = captureContext()
                 DispatchQueue.main.async { emit(["event": "context", "id": id, "data": data]) }
+            }
+        case "field":
+            guard let id = object["id"] as? Int else {
+                emit(["event": "error", "message": "field 需要 id"])
+                continue
+            }
+            let mark = object["mark"] as? Bool ?? false
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = readField(mark: mark)
+                DispatchQueue.main.async { emit(["event": "field", "id": id, "data": data]) }
             }
         default:
             emit(["event": "error", "message": "不认识的命令：\(command)"])

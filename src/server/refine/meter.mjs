@@ -7,7 +7,7 @@
  * @param {object} options
  * @param {{ id: string }} options.provider 是哪一家
  * @param {{ info: Function, warn: Function, error: Function }} options.log
- * @param {(record: object) => void} options.onCall 记账：{ purpose: "dictation" | "check" | "cache", audioId, provider,
+ * @param {(record: object) => void} options.onCall 记账：{ purpose: "dictation" | "check" | "cache" | "learn", audioId, provider,
  *   ...适配器带回的用量, latencyMs, createdAt }。它出错不影响这次听写
  * @returns {(purpose: string, audioId: string | null, call: () => Promise<object | null>) => Promise<object | null>}
  *   调一次适配器，回了话就记一笔，原样交回它的回话

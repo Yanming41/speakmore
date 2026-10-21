@@ -99,6 +99,7 @@ export default {
       barHint: "悬浮条上方那行操作提示（再按一下 … 完成 · esc 取消）显示不显示：on 显示，off 不显示",
       context:
         "开口时读一次当前应用、窗口和输入框里的文字，交给模型认词：on 读，off 不读（只有 macOS 读得到；密码框和黑名单应用不读）",
+      learn: "贴字后看你有没有改它，改正的专有名词自动记进个人词典：on 学，off 不学（只有 macOS）",
       theme: "界面用哪套主题",
       language: "界面用哪种语言；system 是跟随系统",
     },
@@ -157,6 +158,10 @@ export default {
   contextCaptures: {
     on: "读",
     off: "不读",
+  },
+  learnEdits: {
+    on: "学",
+    off: "不学",
   },
   localModels: {
     tags: {
@@ -316,6 +321,7 @@ export default {
     home: "首页",
     models: "模型",
     history: "历史",
+    dictionary: "词典",
     settings: "设置",
     about: "关于",
     missing: "还差：{items}",
@@ -580,6 +586,23 @@ export default {
     unpriced: "价格不明",
   },
 
+  dictionary: {
+    title: "词典",
+    intro: "听写时交给模型的专有名词 · 你改正过的词会自动加进来",
+    termPlaceholder: "正确的写法，如 Pi agent",
+    heardPlaceholder: "常被听成（可不填，逗号分隔）",
+    add: "添加",
+    import: "导入 CSV",
+    remove: "删除",
+    heard: "常被听成 {heard}",
+    auto: "自动学到",
+    empty: "还没有词 · 改正一次听写里认错的名词，或者在上面添加",
+    loadError: "读不出词典：{reason}",
+    failed: "没成功：{reason}",
+    imported: "导入了 {added} 个新词，{merged} 个已有",
+    learned: "已加入词典：{words}",
+  },
+
   preferences: {
     title: "设置",
     sections: "设置分类",
@@ -593,6 +616,7 @@ export default {
     acceleration: "本机模型加速",
     barHint: "悬浮条操作提示",
     context: "屏幕上下文",
+    learn: "从修改中学词",
     openAtLogin: "开机启动",
     hotkeyFailed: "没改成：{reason}",
     themeFailed: "主题没换成：{reason}",

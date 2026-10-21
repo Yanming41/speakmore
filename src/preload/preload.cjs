@@ -45,6 +45,13 @@ contextBridge.exposeInMainWorld("speakmore", {
   onNavigate: (callback) => ipcRenderer.on("hub:navigate", (_event, target) => callback(target)),
   openHomepage: () => ipcRenderer.invoke("app:open-homepage"),
 
+  // 主窗口：个人词典
+  listWords: () => ipcRenderer.invoke("dictionary:list"),
+  addWord: (term, heard) => ipcRenderer.invoke("dictionary:add", term, heard),
+  removeWord: (term) => ipcRenderer.invoke("dictionary:remove", term),
+  importWords: (text) => ipcRenderer.invoke("dictionary:import", text),
+  onDictionaryChanged: (callback) => ipcRenderer.on("dictionary:changed", () => callback()),
+
   // 主窗口：设置
   getSetup: () => ipcRenderer.invoke("setup:get"),
   onSetupChanged: (callback) => ipcRenderer.on("setup:changed", () => callback()),

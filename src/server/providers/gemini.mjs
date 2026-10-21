@@ -54,6 +54,24 @@ export function createClient({
     },
 
     /**
+     * 只有文字的一问一答，回 JSON。学词用（refine/learn-prompt.mjs）：量小、不常有，不走提示词缓存
+     * @returns {Promise<{ text: string | null | undefined, problem: object | null, usage: object }>}
+     */
+    async ask({ systemPrompt, text, signal }) {
+      const response = await client.models.generateContent({
+        model,
+        contents: [{ role: "user", parts: [{ text }] }],
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: "application/json",
+          thinkingConfig: { thinkingLevel },
+          abortSignal: signal,
+        },
+      });
+      return replyOf(response, { model, at: now() });
+    },
+
+    /**
      * 有能用的提示词缓存就带上它（这时不能再写 systemInstruction，实测 400），没有就照原样发。
      * 缓存在那边已经没了的话，这一次照原样再发一遍
      * @returns {Promise<{ text: string | null | undefined, problem: object | null, usage: object }>} 见 replyOf

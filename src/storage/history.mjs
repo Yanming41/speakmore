@@ -44,6 +44,28 @@ const MIGRATIONS = [
    );
    CREATE INDEX model_calls_created_at ON model_calls (created_at);
    CREATE INDEX model_calls_audio_id ON model_calls (audio_id);`,
+  // 多一种用途 learn：从贴字后的修改里学词（server/refine/learn-prompt.mjs），记在那次听写名下。
+  // SQLite 改不了已有的 CHECK，只能建新表搬过去
+  `CREATE TABLE model_calls_new (
+     id              INTEGER PRIMARY KEY,
+     audio_id        TEXT,
+     purpose         TEXT NOT NULL CHECK (purpose IN ('dictation', 'check', 'cache', 'learn')),
+     provider        TEXT NOT NULL,
+     model           TEXT NOT NULL,
+     input_tokens    INTEGER NOT NULL,
+     audio_tokens    INTEGER NOT NULL,
+     cached_tokens   INTEGER NOT NULL,
+     output_tokens   INTEGER NOT NULL,
+     thinking_tokens INTEGER NOT NULL,
+     cost_usd        REAL,
+     latency_ms      INTEGER NOT NULL,
+     created_at      TEXT NOT NULL
+   );
+   INSERT INTO model_calls_new SELECT * FROM model_calls;
+   DROP TABLE model_calls;
+   ALTER TABLE model_calls_new RENAME TO model_calls;
+   CREATE INDEX model_calls_created_at ON model_calls (created_at);
+   CREATE INDEX model_calls_audio_id ON model_calls (audio_id);`,
 ];
 
 function migrate(db) {
@@ -202,7 +224,7 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
     },
     /**
      * 记一笔账：一次回了话的模型调用（src/server/refine/refiner.mjs 的 onCall 给的样子）。
-     * @param {{ purpose: "dictation" | "check" | "cache", audioId: string | null, provider: string, model: string, inputTokens: number, audioTokens: number, cachedTokens: number, outputTokens: number, thinkingTokens: number, costUsd: number | null, latencyMs: number, createdAt: string }} call
+     * @param {{ purpose: "dictation" | "check" | "cache" | "learn", audioId: string | null, provider: string, model: string, inputTokens: number, audioTokens: number, cachedTokens: number, outputTokens: number, thinkingTokens: number, costUsd: number | null, latencyMs: number, createdAt: string }} call
      */
     addCall(call) {
       // 只取表里有的几项：多给一项的话 SQLite 会报"未知参数"，适配器多带一项用量不该让账记不上

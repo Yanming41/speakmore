@@ -1,4 +1,5 @@
 import { localize, t } from "../shared/i18n.mjs";
+import { createDictionary } from "./dictionary.mjs";
 import { createHistory } from "./history.mjs";
 import { createHome } from "./home.mjs";
 import { createModePicker } from "./mode-picker.mjs";
@@ -12,13 +13,14 @@ import { createSettings, fixTarget } from "./settings.mjs";
 // 数据都在主进程：有新记录、记了新的账时它通知这里重读；能不能用、还差什么变了时也一样。
 
 const $ = (id) => document.getElementById(id);
-const ROUTES = ["home", "models", "history"];
+const ROUTES = ["home", "models", "history", "dictionary"];
 
 // 页面上写死的字先按界面语言填上，下面各块再画自己的
 localize();
 
 const home = createHome();
 const history = createHistory();
+const dictionary = createDictionary();
 const settings = createSettings({ refresh: refreshSetup });
 const models = createModels({
   refresh: refreshSetup,
@@ -139,6 +141,7 @@ content.addEventListener("scroll", () => content.toggleAttribute("data-scrolled"
 // ---------- 主进程来的 ----------
 
 window.speakmore.onHistoryChanged(refreshData);
+window.speakmore.onDictionaryChanged(() => dictionary.refresh());
 window.speakmore.onSetupChanged(refreshSetup);
 // 菜单栏、命令行要打开某一页（"显示历史记录"、"设置…"）
 window.speakmore.onNavigate(({ route, pane }) => {
@@ -150,6 +153,6 @@ window.speakmore.onNavigate(({ route, pane }) => {
 // 第一次打开时要去哪一页，主进程写在地址里
 const params = new URLSearchParams(location.search);
 navigate(params.get("route") ?? "home");
-await Promise.all([refreshSetup(), refreshData()]);
+await Promise.all([refreshSetup(), refreshData(), dictionary.refresh()]);
 if (params.get("pane") === "auto") openFix();
 else if (params.get("pane")) settings.open(params.get("pane"));

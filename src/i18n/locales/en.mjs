@@ -104,6 +104,8 @@ export default {
       barHint: "Whether the hint line above the voice bar (press … to finish · esc to cancel) shows: on or off",
       context:
         "Whether to read the current app, window and text field when you start speaking, so the model gets names right: on or off (macOS only; password fields and blocked apps are skipped)",
+      learn:
+        "Whether to watch the text field after pasting and add the names you correct to your dictionary: on or off (macOS only)",
       theme: "Which theme the windows use",
       language: "Interface language; system follows your Mac",
     },
@@ -161,6 +163,10 @@ export default {
     off: "Hidden",
   },
   contextCaptures: {
+    on: "On",
+    off: "Off",
+  },
+  learnEdits: {
     on: "On",
     off: "Off",
   },
@@ -325,6 +331,7 @@ export default {
     home: "Home",
     models: "Models",
     history: "History",
+    dictionary: "Dictionary",
     settings: "Settings",
     about: "About",
     missing: "Missing: {items}",
@@ -587,6 +594,23 @@ export default {
     unpriced: "price unknown",
   },
 
+  dictionary: {
+    title: "Dictionary",
+    intro: "Names handed to the model when you dictate · Words you correct are added automatically",
+    termPlaceholder: "Correct spelling, e.g. Pi agent",
+    heardPlaceholder: "Often heard as (optional, comma-separated)",
+    add: "Add",
+    import: "Import CSV",
+    remove: "Remove",
+    heard: "Often heard as {heard}",
+    auto: "Learned",
+    empty: "No words yet · Correct a misheard name after dictating, or add one above",
+    loadError: "Couldn't read the dictionary: {reason}",
+    failed: "Didn't work: {reason}",
+    imported: "Imported {added} new, {merged} already there",
+    learned: "Added to dictionary: {words}",
+  },
+
   preferences: {
     title: "Settings",
     sections: "Settings sections",
@@ -600,6 +624,7 @@ export default {
     acceleration: "On-device model acceleration",
     barHint: "Hints above the voice bar",
     context: "Screen context",
+    learn: "Learn from edits",
     openAtLogin: "Launch at login",
     hotkeyFailed: "Not changed: {reason}",
     themeFailed: "Theme not changed: {reason}",

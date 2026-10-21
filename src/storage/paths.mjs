@@ -64,6 +64,8 @@ export function resolvePaths(env = process.env, userHome = homedir(), platform =
     settingsFile: join(home, "settings.json"),
     historyDb: join(home, "data", "history.db"),
     recordingsDir: join(home, "data", "Recordings"),
+    /** 个人词典：自己加的和从修改里学到的词（storage/dictionary.mjs） */
+    dictionaryFile: join(home, "data", "dictionary.json"),
     /** 本地转写的模型，一个模型一个目录（models/store.mjs） */
     modelsDir: join(home, "models"),
 

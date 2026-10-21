@@ -71,7 +71,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
       pending.delete(event.id);
       clearTimeout(request.timer);
       request.resolve({ ok: event.ok, reason: event.reason ?? null });
-    } else if (event.event === "context") {
+    } else if (event.event === "context" || event.event === "field") {
       const request = contexts.get(event.id);
       if (!request) return;
       contexts.delete(event.id);
@@ -99,6 +99,22 @@ export function startHelper(command, { args = [], onEvent, log }) {
     gone(error);
   });
   child.on("exit", (code, signal) => gone(new Error("原生小帮手退出了"), code, signal));
+
+  /** 问小帮手一件读东西的事（context、field）：超时或它不在都给 null，不会失败 */
+  const ask = (command) => {
+    if (exited) return Promise.resolve(null);
+    const id = nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        contexts.delete(id);
+        log.warn(`${command.cmd}_timeout`, { id, ms: CONTEXT_TIMEOUT_MS });
+        resolve(null);
+      }, CONTEXT_TIMEOUT_MS);
+      contexts.set(id, { resolve, timer });
+      child.stdin.write(`${JSON.stringify({ ...command, id })}
+`);
+    });
+  };
 
   return {
     /**
@@ -134,6 +150,14 @@ export function startHelper(command, { args = [], onEvent, log }) {
         contexts.set(id, { resolve, timer });
         child.stdin.write(`${JSON.stringify({ cmd: "context", id })}\n`);
       });
+    },
+    /**
+     * 读一次焦点输入框的全文（修改跟踪用，见 edit-tracker.mjs）。mark：把这个框记下来，之后的 same 和它比。
+     * 和 context 一样不会失败：读不到就是 null
+     * @returns {Promise<{ value?: string, editable?: boolean, same?: boolean, enter: number, error?: string } | null>}
+     */
+    field({ mark = false } = {}) {
+      return ask({ cmd: "field", mark });
     },
     /**
      * 听写进行中：把 esc 和这几块里的鼠标点击截下来，不让别的应用收到。截到了会报 escape / click。

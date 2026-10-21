@@ -25,6 +25,7 @@ import { describeRoute, keyVendorOf, MODES } from "../server/modes.mjs";
 import { formatModelChoice, PROVIDERS } from "../server/providers/index.mjs";
 import { findVendor, VENDORS } from "../server/vendors.mjs";
 import { adoptAppKeys } from "../storage/app-keys.mjs";
+import { openDictionary } from "../storage/dictionary.mjs";
 import { openHistory } from "../storage/history.mjs";
 import { migrateLegacyData } from "../storage/legacy.mjs";
 import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } from "../storage/paths.mjs";
@@ -45,6 +46,7 @@ import { estimateTime } from "../usage/estimate.mjs";
 import { insights } from "../usage/insights.mjs";
 import { usageReport } from "../usage/report.mjs";
 import { createDelivery } from "./delivery.mjs";
+import { createEditTracker } from "./edit-tracker.mjs";
 import { helperPaths, startHelper } from "./helper.mjs";
 import { createKeyManager } from "./keys/key-manager.mjs";
 import { createKeyStore } from "./keys/key-store.mjs";
@@ -217,6 +219,7 @@ async function main() {
 
   const startedAt = new Date().toISOString();
   const history = openHistory(PATHS.historyDb);
+  const dictionary = openDictionary(PATHS.dictionaryFile);
   // 模型广场上的标价、推荐组合的月成本：各家的价目模块启动时加载一次
   const prices = await loadPriceBook();
   // 每家一把 key，各存一个文件。正在用的那家之外的也要在：speakmore key openai、model check 要用
@@ -253,6 +256,7 @@ async function main() {
         },
         onLocalModel: () => localModelChanged(),
         captureContext: (audioId) => captureContext(audioId),
+        dictionary: () => dictionary.forPrompt(),
         acceleration,
       });
   const serverUrl = EXTERNAL_SERVER_URL ?? service.url;
@@ -479,12 +483,52 @@ async function main() {
   let helper = null;
   /** 小帮手会不会读上下文：macOS 的会，Windows 的还不会（它的 ready 里没有 context） */
   let helperReadsContext = false;
+  /** 小帮手能不能每秒读输入框（修改跟踪要的 field 命令）：同上，只有 macOS 的会 */
+  let helperReadsField = false;
+
+  // 贴字后看用户有没有改（edit-tracker.mjs），改正了的专有名词交给模型认出来、记进词典
+  const editTracker = createEditTracker({
+    readField: (options) => helper.field(options),
+    onEdited: (edit) => learnFromEdit(edit),
+    log,
+  });
+
+  async function learnFromEdit({ audioId, inserted, edited, reason }) {
+    let words;
+    try {
+      words = await service?.learn({ inserted, edited }, { audioId });
+    } catch (error) {
+      log.warn("learn_failed", { audio_id: audioId, error: String(error?.detail ?? error?.message ?? error).slice(0, 300) });
+      return;
+    }
+    if (!words) {
+      log.info("learn_unavailable", { audio_id: audioId });
+      return;
+    }
+    const added = [];
+    for (const word of words) {
+      try {
+        if (dictionary.add(word.term, { heard: word.heard ? [word.heard] : [], source: "auto" }).added) {
+          added.push(word.term);
+        }
+      } catch (error) {
+        log.warn("dictionary_add_failed", { audio_id: audioId, error: String(error?.message ?? error) });
+      }
+    }
+    // 只记个数：词是用户写的东西
+    log.info("learned", { audio_id: audioId, reason, found: words.length, added: added.length });
+    if (added.length === 0) return;
+    notify(msg("dictionary.learned", { words: added.join("、") }));
+    hubWindow?.webContents.send("dictionary:changed");
+  }
 
   /**
    * 开口时读一次屏幕上下文，交给整理用；读到的也存一份在录音旁边（Recordings/<audio_id>.context.json），
    * 以后拿同一段录音比"带不带上下文"时要用。设置里关了、小帮手不会读，都是 null
    */
   async function captureContext(audioId) {
+    // 又开口了：上一次贴的字不再跟（原版换输入框、开始新听写都会收掉）
+    editTracker.stop();
     const enabled = resolveSettings({ file: PATHS.settingsFile, env: process.env }).context.value === "on";
     if (!enabled || !helperReadsContext || !helper) return null;
     const context = await helper.context();
@@ -525,6 +569,7 @@ async function main() {
     const generation = ++helperGeneration;
     helperPermissions = null;
     helperReadsContext = false;
+    helperReadsField = false;
     helperState = "starting";
     setBarControls(false);
     helper = startHelper(helperPaths(app.getAppPath()).binary, {
@@ -542,6 +587,7 @@ async function main() {
         helperState = "running";
         helperPermissions = { listen: event.listen, trusted: event.trusted };
         helperReadsContext = event.context === true;
+        helperReadsField = event.field === true;
         log.info("helper_ready", { ...helperPermissions, capture: event.capture });
         setBarControls(event.capture === true);
         setupChanged();
@@ -621,6 +667,11 @@ async function main() {
     const result = await delivery.completed(payload);
     // 只记长度：成品是用户说的话，不进日志
     log.info("delivered", { audio_id: payload.audioId, text_length: payload.text.length, notice: result.notice });
+    // 贴成了才跟：贴不进去时文字在剪贴板里，框里没有可比的
+    const learn = resolveSettings({ file: PATHS.settingsFile, env: process.env }).learn.value === "on";
+    if (result.notice === null && payload.text && learn && helperReadsField && !e2e) {
+      editTracker.track({ audioId: payload.audioId, inserted: payload.text });
+    }
     historyChanged();
     e2e?.onFinished({ delivered: payload.text, notice: result.notice });
     return result;
@@ -632,6 +683,19 @@ async function main() {
     e2e?.onFinished({ failed: payload.error });
   });
   handle("history:list", () => history.list());
+  handle("dictionary:list", () => dictionary.list());
+  handle("dictionary:add", (_event, term, heard) => {
+    if (!Array.isArray(heard) || heard.some((h) => typeof h !== "string")) throw new TypeError("heard 要是一组文字");
+    return dictionary.add(term, { heard, source: "manual" });
+  });
+  handle("dictionary:remove", (_event, term) => {
+    if (typeof term !== "string") throw new TypeError("要删的词不是文字");
+    return dictionary.remove(term);
+  });
+  handle("dictionary:import", (_event, text) => {
+    if (typeof text !== "string") throw new TypeError("导入的内容不是文字");
+    return dictionary.importCsv(text);
+  });
   handle("usage:report", () => usageReport(history, { now: new Date() }));
   handle("insights:get", () => insights(history.dictations(), { now: new Date() }));
   handle("app:info", () => ({ version: app.getVersion(), hotkey }));

@@ -345,3 +345,39 @@ test("prepare：建不好只记一条警告，不往外抛，也不带出 key", 
   assert.equal(failed.level, "warn");
   assert.doesNotMatch(JSON.stringify(failed), /sk-secret/);
 });
+
+test("个人词典和屏幕上下文合成一段交给模型", async () => {
+  const client = fakeClient(["好的"]);
+  const { refiner } = refinerWith(client, { audioTypes: ["audio/webm"] });
+  await refiner.refine(Buffer.from("rec"), {
+    mimeType: "audio/webm",
+    context: { app: "Discord" },
+    dictionary: [{ term: "Pi agent", heard: ["派 agent"] }],
+  });
+  const { context } = client.calls[0];
+  assert.match(context, /^<屏幕上下文>\n应用：Discord/);
+  assert.match(context, /<个人词典>\nPi agent（常被听成：派 agent）\n<\/个人词典>/);
+});
+
+test("学词：把贴的和改后的交给模型，回的 JSON 变成词，记一笔 learn 的账", async () => {
+  const asked = [];
+  const records = [];
+  const client = {
+    ...fakeClient([]),
+    async ask(request) {
+      asked.push(request);
+      return { text: '{"words":[{"term":"Pi agent","heard":"派 agent"}]}', problem: null, usage: USAGE };
+    },
+  };
+  const { refiner } = refinerWith(client, { onCall: (record) => records.push(record) });
+  const words = await refiner.learn({ inserted: "我在用派 agent", edited: "我在用 Pi agent" }, { audioId: "a1" });
+  assert.deepEqual(words, [{ term: "Pi agent", heard: "派 agent" }]);
+  assert.match(asked[0].text, /输入法给的：\n我在用派 agent\n\n用户改后的：\n我在用 Pi agent/);
+  assert.equal(records[0].purpose, "learn");
+  assert.equal(records[0].audioId, "a1");
+});
+
+test("学词：这一家没有纯文字问答时是 null", async () => {
+  const { refiner } = refinerWith(fakeClient([]));
+  assert.equal(await refiner.learn({ inserted: "a", edited: "b" }), null);
+});

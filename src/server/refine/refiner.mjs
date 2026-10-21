@@ -2,7 +2,8 @@ import { LocalizedError, msg } from "../../i18n/index.mjs";
 import { toWav } from "../audio/transcode.mjs";
 import { toModelError } from "../providers/errors.mjs";
 import { findProvider } from "../providers/index.mjs";
-import { formatContext } from "./context-prompt.mjs";
+import { formatHints } from "./context-prompt.mjs";
+import { LEARN_PROMPT, learnRequest, wordsFromReply } from "./learn-prompt.mjs";
 import { createMeter } from "./meter.mjs";
 import { textFromModelOutput } from "./output.mjs";
 import { SYSTEM_PROMPT, TASK_REMINDER } from "./prompt.mjs";
@@ -81,11 +82,12 @@ export function createRefiner({
     },
 
     /**
-     * @param {{ mimeType: string, signal?: AbortSignal, audioId?: string, context?: object | null }} options
-     *   audioId：这是哪一次听写，记账时用；context：开口时读到的屏幕上下文（context-prompt.mjs），没有就是 null
+     * @param {{ mimeType: string, signal?: AbortSignal, audioId?: string, context?: object | null, dictionary?: object[] | null }} options
+     *   audioId：这是哪一次听写，记账时用；context：开口时读到的屏幕上下文（context-prompt.mjs），没有就是 null；
+     *   dictionary：个人词典（storage/dictionary.mjs 的 forPrompt）
      * @returns {Promise<string>} 整理好的文字；没有人声时是空字符串
      */
-    async refine(audio, { mimeType, signal, audioId = null, context = null }) {
+    async refine(audio, { mimeType, signal, audioId = null, context = null, dictionary = null }) {
       try {
         // 只换一次：夹着时间戳要重来时用的是同一份
         const input = audioTypes.includes(mimeType)
@@ -97,7 +99,7 @@ export function createRefiner({
               ...input,
               systemPrompt: SYSTEM_PROMPT,
               reminder: TASK_REMINDER,
-              context: formatContext(context),
+              context: formatHints({ context, dictionary }),
               signal: withTimeout(signal),
             }),
           );
@@ -106,6 +108,25 @@ export function createRefiner({
           return textFromModelOutput(reply.text);
         };
         return await generateClean(generateOnce, log);
+      } catch (error) {
+        throw described(error);
+      }
+    },
+
+    /**
+     * 用户改了贴进去的字：问模型哪些是听错了的专有名词（learn-prompt.mjs）。这一家不支持纯文字问答时是 null
+     * @param {{ inserted: string, edited: string }} edit
+     * @param {{ audioId?: string | null, signal?: AbortSignal }} [options]
+     * @returns {Promise<{ term: string, heard: string }[] | null>}
+     */
+    async learn(edit, { audioId = null, signal } = {}) {
+      if (!client.ask) return null;
+      try {
+        const reply = await metered("learn", audioId, () =>
+          client.ask({ systemPrompt: LEARN_PROMPT, text: learnRequest(edit), signal: withTimeout(signal) }),
+        );
+        if (reply.problem) throw new LocalizedError(reply.problem);
+        return wordsFromReply(reply.text);
       } catch (error) {
         throw described(error);
       }

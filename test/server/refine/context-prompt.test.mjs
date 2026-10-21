@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CONTEXT_RULE, formatContext } from "../../../src/server/refine/context-prompt.mjs";
+import { CONTEXT_RULE, DICTIONARY_RULE, formatContext, formatDictionary, formatHints } from "../../../src/server/refine/context-prompt.mjs";
 
 test("没读到、读出错、被拦下时不给模型任何上下文", () => {
   assert.equal(formatContext(null), null);
@@ -30,4 +30,19 @@ test("应用、窗口、网址、光标前后、选中、屏幕上的字都写�
 test("密码框只报类型，不报内容", () => {
   const text = formatContext({ app: "Safari", field: { role: "AXTextField", secure: true } });
   assert.equal(text, `<屏幕上下文>\n应用：Safari\n</屏幕上下文>\n${CONTEXT_RULE}`);
+});
+
+test("词典：一行一个词，有听错的写在括号里；空词典不出这一段", () => {
+  assert.equal(formatDictionary([]), null);
+  assert.equal(formatDictionary(null), null);
+  const text = formatDictionary([{ term: "Pi agent", heard: ["派 agent", "派 Agent"] }, { term: "tars-pilot" }]);
+  assert.equal(
+    text,
+    `<个人词典>\nPi agent（常被听成：派 agent、派 Agent）\ntars-pilot\n</个人词典>\n${DICTIONARY_RULE}`,
+  );
+});
+
+test("上下文被拦下时词典照样交给模型；两样都没有时是 null", () => {
+  assert.equal(formatHints({ context: { blocked: "app" }, dictionary: [] }), null);
+  assert.match(formatHints({ context: { blocked: "app" }, dictionary: [{ term: "Pi" }] }), /^<个人词典>/);
 });
