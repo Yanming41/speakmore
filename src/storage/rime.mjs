@@ -129,7 +129,12 @@ export function scanRime(rimeDir) {
   const { files, mtimeMs } = findSnapshots(rimeDir);
   if (files.length === 0) return { terms: [], snapshots: 0, userWords: 0, mtimeMs: 0 };
   const userWords = files.flatMap((file) => parseUserdb(readFileSync(file, "utf8")));
-  return { terms: pickWords(userWords, knownWords(rimeDir)), snapshots: files.length, userWords: userWords.length, mtimeMs };
+  return {
+    terms: pickWords(userWords, knownWords(rimeDir)),
+    snapshots: files.length,
+    userWords: userWords.length,
+    mtimeMs,
+  };
 }
 
 /**

@@ -88,7 +88,10 @@ test("文件坏了时抛错，不当成空词典覆盖掉", () => {
 test("一次加一批（从鼠须管来的）：新加了几个、几个不像词跳过了；已经有的不动来路", () => {
   const dictionary = openDictionary(file);
   dictionary.add("Pi agent", { source: "manual" });
-  assert.deepEqual(dictionary.addMany(["pi agent", "后训练", "  ", "后训练"], { source: "rime" }), { added: 1, skipped: 1 });
+  assert.deepEqual(dictionary.addMany(["pi agent", "后训练", "  ", "后训练"], { source: "rime" }), {
+    added: 1,
+    skipped: 1,
+  });
   assert.deepEqual(
     dictionary.list().map(({ term, source }) => ({ term, source })),
     [

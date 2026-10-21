@@ -29,10 +29,10 @@ import { formatModelChoice, PROVIDERS } from "../server/providers/index.mjs";
 import { findVendor, VENDORS } from "../server/vendors.mjs";
 import { adoptAppKeys } from "../storage/app-keys.mjs";
 import { openDictionary } from "../storage/dictionary.mjs";
-import { findSnapshots, newTerms } from "../storage/rime.mjs";
 import { openHistory } from "../storage/history.mjs";
 import { migrateLegacyData } from "../storage/legacy.mjs";
 import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } from "../storage/paths.mjs";
+import { findSnapshots, newTerms } from "../storage/rime.mjs";
 import {
   ACCELERATIONS,
   HOTKEY_IDS,

@@ -98,7 +98,11 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
       }
       // 转写的这段时间里用户已经断开了：润色要花钱，不必再发
       signal?.throwIfAborted();
-      const refined = await polisher.polish(transcript, { signal, audioId, hints: formatHints({ context, dictionary }) });
+      const refined = await polisher.polish(transcript, {
+        signal,
+        audioId,
+        hints: formatHints({ context, dictionary }),
+      });
       // 只记长度和耗时：原文和成品都是用户说的话
       log.info("local_refined", {
         audio_id: audioId,
