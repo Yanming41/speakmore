@@ -43,6 +43,7 @@ test("程序、你的东西、运行时产生的，各在各的位置", () => {
     historyDb: "data/history.db",
     recordingsDir: "data/Recordings",
     dictionaryFile: "data/dictionary.json",
+    rimeStateFile: "data/rime-import.json",
     // 用到时自动下载的本地模型
     modelsDir: "models",
     // 运行时产生的，删了会自己再建

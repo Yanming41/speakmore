@@ -66,6 +66,8 @@ export function resolvePaths(env = process.env, userHome = homedir(), platform =
     recordingsDir: join(home, "data", "Recordings"),
     /** 个人词典：自己加的和从修改里学到的词（storage/dictionary.mjs） */
     dictionaryFile: join(home, "data", "dictionary.json"),
+    /** 从鼠须管词库加过哪些词、看的是哪份快照（storage/rime.mjs）：删掉的词不再加回去 */
+    rimeStateFile: join(home, "data", "rime-import.json"),
     /** 本地转写的模型，一个模型一个目录（models/store.mjs） */
     modelsDir: join(home, "models"),
 

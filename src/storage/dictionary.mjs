@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 
 // 个人词典：听写时交给模型认词（server/refine/context-prompt.mjs 的 formatDictionary）。
-// 词有两个来路：用户在词典页自己加的（manual），和从贴字后的修改里学到的（auto，app/edit-tracker.mjs）。
+// 词有三个来路：用户在词典页自己加的（manual），从贴字后的修改里学到的（auto，app/edit-tracker.mjs），
+// 和从鼠须管的用户词库里挑的（rime，storage/rime.mjs）。
 // 原版的词典在服务端（/user/dictionary/*），这里放在本机一个 JSON 文件里，词不多，整个读写就够。
 //
 //   { "version": 1, "words": [{ "term": "Pi agent", "heard": ["派 agent"], "source": "auto", "createdAt": "…" }] }
@@ -80,6 +81,26 @@ export function openDictionary(file, { now = () => new Date() } = {}) {
       const result = addTo(words, term, options);
       write(words);
       return result;
+    },
+    /**
+     * 一次加一批（从鼠须管来的，storage/rime.mjs）。空的、太长的跳过，报个数
+     * @param {string[]} terms
+     * @param {{ source: string }} options
+     * @returns {{ added: number, skipped: number }}
+     */
+    addMany(terms, { source }) {
+      const words = read();
+      let added = 0;
+      let skipped = 0;
+      for (const term of terms) {
+        if (typeof term !== "string" || term.trim() === "" || term.trim().length > TERM_MAX) {
+          skipped += 1;
+          continue;
+        }
+        if (addTo(words, term, { source }).added) added += 1;
+      }
+      if (added > 0) write(words);
+      return { added, skipped };
     },
     remove(term) {
       const words = read();

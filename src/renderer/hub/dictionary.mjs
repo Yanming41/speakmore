@@ -29,7 +29,7 @@ export function createDictionary() {
         node.querySelector(".word-heard").textContent = word.heard?.length
           ? t("dictionary.heard", { heard: word.heard.join("、") })
           : "";
-        node.querySelector(".word-source").textContent = word.source === "auto" ? t("dictionary.auto") : "";
+        node.querySelector(".word-source").textContent = word.source === "manual" ? "" : t(`dictionary.${word.source}`);
         node.querySelector(".remove").addEventListener("click", async () => {
           try {
             await window.speakmore.removeWord(word.term);

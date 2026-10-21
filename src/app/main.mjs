@@ -1,5 +1,8 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import {
   app,
   BrowserWindow,
@@ -26,6 +29,7 @@ import { formatModelChoice, PROVIDERS } from "../server/providers/index.mjs";
 import { findVendor, VENDORS } from "../server/vendors.mjs";
 import { adoptAppKeys } from "../storage/app-keys.mjs";
 import { openDictionary } from "../storage/dictionary.mjs";
+import { findSnapshots, newTerms } from "../storage/rime.mjs";
 import { openHistory } from "../storage/history.mjs";
 import { migrateLegacyData } from "../storage/legacy.mjs";
 import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } from "../storage/paths.mjs";
@@ -677,6 +681,88 @@ async function main() {
   // 端到端测试时不启动小帮手：不听真键盘，也绝不往用户当前的窗口里贴字
   if (e2e) helper = e2e.fakeHelper;
   else launchHelper({ prompt: true });
+
+  // ---------- 鼠须管的用户词库 → 个人词典 ----------
+  // 打字时自己组出来的词，挑出输入法原本词库里没有的，加进个人词典（storage/rime.mjs）。每次启动看一遍，
+  // 快照没变就不扫。以前加过的不再加：用户在词典页删掉的不会回来
+
+  const RIME_DIR = join(homedir(), "Library", "Rime");
+  const SQUIRREL = "/Library/Input Methods/Squirrel.app/Contents/MacOS/Squirrel";
+  /** 等鼠须管把快照写完。--sync 只是通知正在运行的鼠须管去同步，写文件是它那边异步做的 */
+  const RIME_SYNC_WAIT_MS = 5_000;
+
+  /** 上次看的是哪份快照、加过哪些词。文件坏了抛错：当成空的会把删掉的词又加回来 */
+  function readRimeState() {
+    if (!existsSync(PATHS.rimeStateFile)) return { mtimeMs: 0, imported: [] };
+    const state = JSON.parse(readFileSync(PATHS.rimeStateFile, "utf8"));
+    if (typeof state?.mtimeMs !== "number" || !Array.isArray(state.imported)) {
+      throw new Error(`鼠须管导入记录格式不对：${PATHS.rimeStateFile}`);
+    }
+    return state;
+  }
+  function writeRimeState(state) {
+    const temp = `${PATHS.rimeStateFile}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`);
+    renameSync(temp, PATHS.rimeStateFile);
+  }
+  /** 原本的词库有几百万词，扫一遍要几秒：放到 worker 里，不卡主进程 */
+  function scanRimeInWorker() {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL("../storage/rime-worker.mjs", import.meta.url), {
+        workerData: { rimeDir: RIME_DIR },
+      });
+      worker.once("message", (reply) => (reply.ok ? resolve(reply.result) : reject(new Error(reply.error))));
+      worker.once("error", reject);
+      worker.once("exit", (code) => {
+        if (code !== 0) reject(new Error(`扫鼠须管词库的 worker 退出了，退出码 ${code}`));
+      });
+    });
+  }
+  /** 让鼠须管写一份最新的快照，和它菜单里的"同步用户数据"一样。平时快照只在用户点同步时才更新 */
+  async function syncSquirrel() {
+    if (!existsSync(SQUIRREL)) return;
+    await new Promise((resolve) => {
+      execFile(SQUIRREL, ["--sync"], { timeout: 10_000 }, (error) => {
+        // 同步不了就用已有的快照，照样导
+        if (error) log.warn("rime_sync_failed", { error: String(error.message) });
+        resolve();
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, RIME_SYNC_WAIT_MS));
+  }
+  async function importFromRime() {
+    if (!existsSync(RIME_DIR)) {
+      log.info("rime_import_skipped", { why: "no_rime_dir" });
+      return;
+    }
+    await syncSquirrel();
+    const state = readRimeState();
+    const { files, mtimeMs } = findSnapshots(RIME_DIR);
+    if (files.length === 0) {
+      log.info("rime_import_skipped", { why: "no_snapshot" });
+      return;
+    }
+    if (mtimeMs <= state.mtimeMs) {
+      log.info("rime_import_skipped", { why: "unchanged" });
+      return;
+    }
+    const scanned = await scanRimeInWorker();
+    const fresh = newTerms(scanned.terms, state.imported);
+    const { added, skipped } = dictionary.addMany(fresh, { source: "rime" });
+    writeRimeState({ mtimeMs: scanned.mtimeMs, imported: [...state.imported, ...fresh] });
+    // 只记个数：词是用户打的东西
+    log.info("rime_imported", {
+      snapshots: scanned.snapshots,
+      user_words: scanned.userWords,
+      picked: scanned.terms.length,
+      added,
+      skipped,
+    });
+    if (added > 0) hubWindow?.webContents.send("dictionary:changed");
+  }
+  if (process.platform === "darwin" && !e2e) {
+    importFromRime().catch((error) => log.warn("rime_import_failed", { error: String(error?.stack ?? error) }));
+  }
 
   // ---------- 页面要主进程代办的事 ----------
 

@@ -604,6 +604,7 @@ export default {
     remove: "Remove",
     heard: "Often heard as {heard}",
     auto: "Learned",
+    rime: "Rime",
     empty: "No words yet · Correct a misheard name after dictating, or add one above",
     loadError: "Couldn't read the dictionary: {reason}",
     failed: "Didn't work: {reason}",

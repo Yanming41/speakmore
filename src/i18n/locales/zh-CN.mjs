@@ -596,6 +596,7 @@ export default {
     remove: "删除",
     heard: "常被听成 {heard}",
     auto: "自动学到",
+    rime: "鼠须管",
     empty: "还没有词 · 改正一次听写里认错的名词，或者在上面添加",
     loadError: "读不出词典：{reason}",
     failed: "没成功：{reason}",
