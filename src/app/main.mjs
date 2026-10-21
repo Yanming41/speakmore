@@ -423,6 +423,8 @@ async function main() {
     // 所以点击是原生小帮手在事件到达任何窗口之前截下来的，见下面的 bar:capture
     bar.setIgnoreMouseEvents(true);
     bar.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    // 默认的 floating 层比全屏应用低，Discord 全屏时条会被盖住；提到 screen-saver 才压得住
+    bar.setAlwaysOnTop(true, "screen-saver");
     bar.loadFile(join(sourceDir, "renderer", "bar", "bar.html"));
     return bar;
   }
