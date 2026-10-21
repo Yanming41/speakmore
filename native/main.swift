@@ -845,27 +845,14 @@ var barView: BarView?
 var barTimer: Timer?
 var barHideWork: DispatchWorkItem?
 
-var barObserving = false
-
-/// 扔掉现在的窗口，下次显示时换一个新的（画面 BarView 留着接着用）。
-/// 系统偶尔会把条的窗口"钉"在某一个桌面上：之后它一直报告不在当前桌面、被挡住，
-/// 怎么往前放都看不见（canJoinAllSpaces 失效了，见日志 bar_state 的 on_active_space）。新开一个窗口就好了
-func dropBarPanel() {
-    guard let panel = barPanel else { return }
-    panel.orderOut(nil)
-    panel.contentView = nil
-    barPanel = nil
-}
-
 func makeBarPanel() -> (BarPanel, BarView) {
     if let panel = barPanel, let view = barView { return (panel, view) }
     let panel = BarPanel(contentRect: CGRect(origin: .zero, size: barPanelSize),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    // 屏保那一层：比全屏应用、菜单栏、输入法候选框都高
-    panel.level = .screenSaver
-    // 所有桌面都在、能进别的应用的全屏空间、切桌面时不跟着滑走、不进 ⌘` 的轮换
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-    panel.isFloatingPanel = true
+    // 照鼠须管的候选框（squirrel sources/SquirrelPanel.swift）：锁屏遮罩那一层，盖得住全屏应用。
+    // 不设 collectionBehavior：每次显示往前放时，系统自己把它放到当前桌面上。
+    // 以前设过 canJoinAllSpaces 等跨桌面选项，用一阵后窗口会被钉在某个桌面上，在别的桌面再也看不见
+    panel.level = .init(Int(CGShieldingWindowLevel()))
     panel.hidesOnDeactivate = false
     panel.becomesKeyOnlyIfNeeded = true
     panel.isOpaque = false
@@ -873,18 +860,10 @@ func makeBarPanel() -> (BarPanel, BarView) {
     panel.hasShadow = false
     // 点不到：鼠标事件穿过去落到下面的应用，焦点不会离开用户的输入框
     panel.ignoresMouseEvents = true
-    let view = barView ?? BarView(frame: CGRect(origin: .zero, size: barPanelSize))
+    let view = BarView(frame: CGRect(origin: .zero, size: barPanelSize))
     panel.contentView = view
     barPanel = panel
     barView = view
-    if barObserving { return (panel, view) }
-    barObserving = true
-    // 切了桌面、进出全屏：还在显示的话再往最前面放一次
-    NSWorkspace.shared.notificationCenter.addObserver(
-        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-    ) { _ in
-        if let panel = barPanel, panel.isVisible { panel.orderFrontRegardless() }
-    }
     return (panel, view)
 }
 
@@ -905,8 +884,6 @@ func barButtonScreenRect(_ id: String) -> CGRect? {
 }
 
 func showBar(view next: String, text: String, hint: [HintPart], controls: Bool) {
-    // 每次从藏着到出来都用新窗口，旧窗口就算被钉在别的桌面上也不影响这一次
-    if next != "hidden", let old = barPanel, !old.isVisible { dropBarPanel() }
     let (panel, view) = makeBarPanel()
     barHideWork?.cancel()
     barHideWork = nil
@@ -933,12 +910,13 @@ func showBar(view next: String, text: String, hint: [HintPart], controls: Bool) 
     view.hint = hint
     view.controls = controls
     view.needsDisplay = true
-    if !panel.isVisible || panel.alphaValue < 1 {
-        if !panel.isVisible {
-            placeBarPanel(panel)
-            panel.alphaValue = 0
-        }
-        panel.orderFrontRegardless()
+    if !panel.isVisible {
+        placeBarPanel(panel)
+        panel.alphaValue = 0
+    }
+    // 跟鼠须管一样，每次换样子都往前放一次：切了桌面也会被放到当前桌面上
+    panel.orderFrontRegardless()
+    if panel.alphaValue < 1 {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.2
             panel.animator().alphaValue = 1
@@ -952,23 +930,9 @@ func showBar(view next: String, text: String, hint: [HintPart], controls: Bool) 
         }
     }
     if barTimer == nil {
-        // 动画一秒 30 帧；每半秒再往最前面放一次，就算有别的窗口抢到上面也能拉回来
-        var ticks = 0
+        // 动画一秒 30 帧
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
-            guard let panel = barPanel, let view = barView else { return }
-            view.needsDisplay = true
-            ticks += 1
-            guard ticks % 15 == 0, panel.isVisible else { return }
-            // 显示到一半被钉到别的桌面上了：换个新窗口摆回原处
-            if !panel.isOnActiveSpace {
-                emit(["event": "bar_rebuilt", "front_app": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""])
-                let frame = panel.frame
-                dropBarPanel()
-                let (fresh, _) = makeBarPanel()
-                fresh.setFrame(frame, display: false)
-                fresh.alphaValue = 1
-            }
-            barPanel?.orderFrontRegardless()
+            barView?.needsDisplay = true
         }
         RunLoop.main.add(timer, forMode: .common)
         barTimer = timer

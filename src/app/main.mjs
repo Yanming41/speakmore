@@ -676,8 +676,7 @@ async function main() {
         setupChanged();
         notify(msg("bar.helperStopped", { hotkey: hotkeyName(hotkey) }));
         break;
-      case "bar_state":
-      case "bar_rebuilt": {
+      case "bar_state": {
         // 小帮手的字段 level 是窗口层级，不能盖掉日志自己的 level
         const { event: name, level, ...rest } = event;
         log.info(name, { ...rest, ...(level === undefined ? {} : { window_level: level }) });
