@@ -24,6 +24,7 @@ import { startServer, WS_PATH } from "../server/server.mjs";
  * @param {() => void} [options.onLocalModel] 本地模型的状态变了（缺、装载中、装好了、出错）
  * @param {(audioId: string) => Promise<object | null>} [options.captureContext] 开口时读一次屏幕上下文（server/server.mjs）
  * @param {() => object[]} [options.dictionary] 个人词典，整理时现读（server/server.mjs）
+ * @param {() => string[]} [options.recent] 前几次听写的成品，整理时现读（app/recent-dictations.mjs）
  * @param {"auto" | "cpu"} [options.acceleration] 本地模型用不用显卡（设置里的 acceleration），换了调 setAcceleration
  * @param {typeof createModeRefiner} [options.createRefiner] 测试时换成假的
  * @param {typeof startTranscriber} [options.startLocal] 测试时换成假的
@@ -37,6 +38,7 @@ export async function startService({
   onLocalModel = () => {},
   captureContext = null,
   dictionary = null,
+  recent = null,
   acceleration: initialAcceleration = "auto",
   createRefiner = createModeRefiner,
   startLocal = startTranscriber,
@@ -150,6 +152,7 @@ export async function startService({
     log,
     captureContext,
     dictionary,
+    recent,
     refiner: {
       async refine(audio, options) {
         if (!refiner) throw noKey();

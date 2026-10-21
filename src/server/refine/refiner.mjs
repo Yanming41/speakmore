@@ -82,12 +82,12 @@ export function createRefiner({
     },
 
     /**
-     * @param {{ mimeType: string, signal?: AbortSignal, audioId?: string, context?: object | null, dictionary?: object[] | null }} options
+     * @param {{ mimeType: string, signal?: AbortSignal, audioId?: string, context?: object | null, dictionary?: object[] | null, recent?: string[] | null }} options
      *   audioId：这是哪一次听写，记账时用；context：开口时读到的屏幕上下文（context-prompt.mjs），没有就是 null；
-     *   dictionary：个人词典（storage/dictionary.mjs 的 forPrompt）
+     *   dictionary：个人词典（storage/dictionary.mjs 的 forPrompt）；recent：前几次听写的成品（app/recent-dictations.mjs）
      * @returns {Promise<string>} 整理好的文字；没有人声时是空字符串
      */
-    async refine(audio, { mimeType, signal, audioId = null, context = null, dictionary = null }) {
+    async refine(audio, { mimeType, signal, audioId = null, context = null, dictionary = null, recent = null }) {
       try {
         // 只换一次：夹着时间戳要重来时用的是同一份
         const input = audioTypes.includes(mimeType)
@@ -99,7 +99,7 @@ export function createRefiner({
               ...input,
               systemPrompt: SYSTEM_PROMPT,
               reminder: TASK_REMINDER,
-              context: formatHints({ context, dictionary }),
+              context: formatHints({ context, dictionary, recent }),
               signal: withTimeout(signal),
             }),
           );

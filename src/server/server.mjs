@@ -17,13 +17,13 @@ export const WS_PATH = "/ws/rt_voice_flow";
 const DEFAULT_MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const ERROR_DETAIL_MAX_LENGTH = 300;
 
-/** 读词典出错（文件坏了）只少这一份参考，照常整理，但要留下记录 */
-function readDictionary(dictionary, log) {
-  if (!dictionary) return null;
+/** 读参考（词典、前几次听写）出错（比如词典文件坏了）只少这一份参考，照常整理，但要留下记录 */
+function readHint(name, read, log) {
+  if (!read) return null;
   try {
-    return dictionary();
+    return read();
   } catch (error) {
-    log.warn("dictionary_read_failed", { error: String(error?.message ?? error) });
+    log.warn(`${name}_read_failed`, { error: String(error?.message ?? error) });
     return null;
   }
 }
@@ -33,7 +33,8 @@ function readDictionary(dictionary, log) {
  * 由调用方传入，测试时换成假的。
  * captureContext(audioId) 在开口时读一次屏幕上下文（应用、输入框、屏幕上的字），整理时一起交给模型；
  * 不传、或者给出 null，就照原样只交录音。
- * dictionary() 给出个人词典（storage/dictionary.mjs 的 forPrompt），每次整理时现读，也一起交给模型。
+ * dictionary() 给出个人词典（storage/dictionary.mjs 的 forPrompt），recent() 给出前几次听写的成品
+ * （app/recent-dictations.mjs），每次整理时现读，也一起交给模型。
  * @returns {Promise<{ port: number, close: () => Promise<void> }>}
  */
 export function startServer({
@@ -42,6 +43,7 @@ export function startServer({
   refiner,
   captureContext = null,
   dictionary = null,
+  recent = null,
   log,
   maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES,
 }) {
@@ -60,7 +62,7 @@ export function startServer({
       resolve({ port: wss.address().port, close: () => closeServer(wss) });
     });
     wss.on("connection", (socket) =>
-      handleConnection(socket, { refiner, captureContext, dictionary, log, maxAudioBytes }),
+      handleConnection(socket, { refiner, captureContext, dictionary, recent, log, maxAudioBytes }),
     );
   });
 }
@@ -78,7 +80,7 @@ function closeServer(wss) {
   return new Promise((resolve, reject) => wss.close((error) => (error ? reject(error) : resolve())));
 }
 
-function handleConnection(socket, { refiner, captureContext, dictionary, log, maxAudioBytes }) {
+function handleConnection(socket, { refiner, captureContext, dictionary, recent, log, maxAudioBytes }) {
   /** 正在收音频的那一次录音；end_audio 之后清空，整理在后台继续 */
   let session = null;
   /** 正在进行的整理，连接断开时用来取消 */
@@ -171,7 +173,8 @@ function handleConnection(socket, { refiner, captureContext, dictionary, log, ma
         signal: abort.signal,
         audioId: finished.audioId,
         context: screenContext,
-        dictionary: readDictionary(dictionary, log),
+        dictionary: readHint("dictionary", dictionary, log),
+        recent: readHint("recent", recent, log),
       });
       // 日志只记长度：成品是用户说的话，不该留在日志里
       log.info("refined", {

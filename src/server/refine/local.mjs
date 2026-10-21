@@ -60,10 +60,10 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
     async prepare() {},
 
     /**
-     * context、dictionary 同原生链路（refiner.mjs）：开口时读到的屏幕上下文和个人词典。
+     * context、dictionary、recent 同原生链路（refiner.mjs）：屏幕上下文、个人词典、前几次听写。
      * 转写那一跳用不上（本机模型不吃提示），交给润色那一跳认词
      */
-    async refine(audio, { mimeType, signal, audioId = null, context = null, dictionary = null }) {
+    async refine(audio, { mimeType, signal, audioId = null, context = null, dictionary = null, recent = null }) {
       const startedAt = performance.now();
       let samples;
       try {
@@ -101,7 +101,7 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
       const refined = await polisher.polish(transcript, {
         signal,
         audioId,
-        hints: formatHints({ context, dictionary }),
+        hints: formatHints({ context, dictionary, recent }),
       });
       // 只记长度和耗时：原文和成品都是用户说的话
       log.info("local_refined", {

@@ -16,8 +16,8 @@ afterEach(async () => {
   server = undefined;
 });
 
-async function start(refiner, { captureContext } = {}) {
-  server = await startServer({ port: 0, refiner, captureContext, log: silentLog });
+async function start(refiner, { captureContext, recent } = {}) {
+  server = await startServer({ port: 0, refiner, captureContext, recent, log: silentLog });
   return server.port;
 }
 
@@ -296,4 +296,34 @@ test("读上下文出错时照常整理，context 是 null", async () => {
   await client.next();
   assert.equal((await client.next()).V.refined_text, "文字");
   assert.equal(seen, null);
+});
+
+test("前几次听写整理时现读，交给 refine；读出错只少这一份，照常整理", async () => {
+  const seen = [];
+  let fail = false;
+  const port = await start(
+    {
+      refine: async (_audio, options) => {
+        seen.push(options.recent);
+        return "文字";
+      },
+    },
+    {
+      recent: () => {
+        if (fail) throw new Error("坏了");
+        return ["上一句"];
+      },
+    },
+  );
+  const client = await connect(port);
+  for (const id of ["r1", "r2"]) {
+    client.sendJson({ type: "start_audio", audio_id: id });
+    await client.next();
+    await sendChunk(client, id, 1, ogg("x"));
+    client.sendJson({ type: "end_audio", audio_id: id });
+    await client.next();
+    assert.equal((await client.next()).V.refined_text, "文字");
+    fail = true;
+  }
+  assert.deepEqual(seen, [["上一句"], null]);
 });

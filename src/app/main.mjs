@@ -51,6 +51,7 @@ import { insights } from "../usage/insights.mjs";
 import { usageReport } from "../usage/report.mjs";
 import { createDelivery } from "./delivery.mjs";
 import { createEditTracker } from "./edit-tracker.mjs";
+import { createRecentDictations } from "./recent-dictations.mjs";
 import { helperPaths, startHelper } from "./helper.mjs";
 import { createKeyManager } from "./keys/key-manager.mjs";
 import { createKeyStore } from "./keys/key-store.mjs";
@@ -224,6 +225,8 @@ async function main() {
   const startedAt = new Date().toISOString();
   const history = openHistory(PATHS.historyDb);
   const dictionary = openDictionary(PATHS.dictionaryFile);
+  // 前几次听写的成品，下一次听写时一起交给模型（改过的记成改后的）
+  const recentDictations = createRecentDictations();
   // 模型广场上的标价、推荐组合的月成本：各家的价目模块启动时加载一次
   const prices = await loadPriceBook();
   // 每家一把 key，各存一个文件。正在用的那家之外的也要在：speakmore key openai、model check 要用
@@ -261,6 +264,7 @@ async function main() {
         onLocalModel: () => localModelChanged(),
         captureContext: (audioId) => captureContext(audioId),
         dictionary: () => dictionary.forPrompt(),
+        recent: () => recentDictations.list(),
         acceleration,
       });
   const serverUrl = EXTERNAL_SERVER_URL ?? service.url;
@@ -526,7 +530,10 @@ async function main() {
   // 贴字后看用户有没有改（edit-tracker.mjs），改正了的专有名词交给模型认出来、记进词典
   const editTracker = createEditTracker({
     readField: (options) => helper.field(options),
-    onEdited: (edit) => learnFromEdit(edit),
+    onEdited: (edit) => {
+      recentDictations.edited(edit);
+      learnFromEdit(edit);
+    },
     log,
   });
 
@@ -802,6 +809,7 @@ async function main() {
     log.info("delivered", { audio_id: payload.audioId, text_length: payload.text.length, notice: result.notice });
     // 贴成了才跟：贴不进去时文字在剪贴板里，框里没有可比的
     const learn = resolveSettings({ file: PATHS.settingsFile, env: process.env }).learn.value === "on";
+    if (result.notice === null && payload.text) recentDictations.add({ audioId: payload.audioId, text: payload.text });
     if (result.notice === null && payload.text && learn && helperReadsField && !e2e) {
       editTracker.track({ audioId: payload.audioId, inserted: payload.text });
     }

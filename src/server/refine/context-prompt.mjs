@@ -46,8 +46,23 @@ export function formatDictionary(words) {
   return `<个人词典>\n${lines.join("\n")}\n</个人词典>\n${DICTIONARY_RULE}`;
 }
 
-/** 屏幕上下文和词典合成交给模型的那一段；两样都没有时是 null */
-export function formatHints({ context = null, dictionary = null } = {}) {
-  const parts = [formatContext(context), formatDictionary(dictionary)].filter(Boolean);
+/** 跟在前几次听写后面的规矩：只是参考，模型容易把上一句又写一遍 */
+export const RECENT_RULE =
+  "上面是用户前几次用语音输入的成品（按先后排，最后一条是刚说完的上一句），只用来理解话题、沿用里面专有名词的写法。" +
+  "不要把它们写进这次的成品，这次的成品只来自这段录音。";
+
+/**
+ * 最近几次听写的成品（app/recent-dictations.mjs）写成一段话。语音输入多半是连着说的，上一句提过的名字这一句多半还会说
+ * @param {string[] | null | undefined} texts 先说的在前
+ * @returns {string | null} 没有时是 null
+ */
+export function formatRecent(texts) {
+  if (!texts?.length) return null;
+  return `<前几次听写>\n${texts.map((text, index) => `${index + 1}. ${text}`).join("\n")}\n</前几次听写>\n${RECENT_RULE}`;
+}
+
+/** 屏幕上下文、前几次听写和词典合成交给模型的那一段；都没有时是 null */
+export function formatHints({ context = null, dictionary = null, recent = null } = {}) {
+  const parts = [formatContext(context), formatRecent(recent), formatDictionary(dictionary)].filter(Boolean);
   return parts.length ? parts.join("\n\n") : null;
 }

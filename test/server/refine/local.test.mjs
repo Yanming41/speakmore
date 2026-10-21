@@ -65,8 +65,9 @@ test("屏幕上下文和个人词典写成一段，交给润色那一跳（和�
   const refiner = createLocalRefiner({ transcriber, polisher, log: recordingLog(), decode });
   const context = { app: "Discord", screen_text: "Pi agent" };
   const dictionary = [{ term: "SpeakMore", heard: ["斯皮克摩尔"] }];
-  await refiner.refine(Buffer.from("webm"), { mimeType: "audio/webm", audioId: "a1", context, dictionary });
-  assert.equal(seen.polished[0].options.hints, formatHints({ context, dictionary }));
+  const recent = ["上一句"];
+  await refiner.refine(Buffer.from("webm"), { mimeType: "audio/webm", audioId: "a1", context, dictionary, recent });
+  assert.equal(seen.polished[0].options.hints, formatHints({ context, dictionary, recent }));
   assert.match(seen.polished[0].options.hints, /SpeakMore（常被听成：斯皮克摩尔）/);
 });
 
