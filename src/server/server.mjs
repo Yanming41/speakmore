@@ -58,7 +58,9 @@ export function startServer({
       wss.on("error", (error) => log.error("server_error", { error: String(error) }));
       resolve({ port: wss.address().port, close: () => closeServer(wss) });
     });
-    wss.on("connection", (socket) => handleConnection(socket, { refiner, captureContext, dictionary, log, maxAudioBytes }));
+    wss.on("connection", (socket) =>
+      handleConnection(socket, { refiner, captureContext, dictionary, log, maxAudioBytes }),
+    );
   });
 }
 

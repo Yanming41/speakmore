@@ -39,7 +39,14 @@ function harness(reads) {
   return { tracker, marks, edits, logs, done, elapsed: () => clock };
 }
 
-const field = (value, extra = {}) => ({ value, editable: true, same: true, enter: 0, bundle_id: "com.hnc.Discord", ...extra });
+const field = (value, extra = {}) => ({
+  value,
+  editable: true,
+  same: true,
+  enter: 0,
+  bundle_id: "com.hnc.Discord",
+  ...extra,
+});
 
 test("贴的那段被改了：停手 15 秒后结束，交出贴的和改后的", async () => {
   const h = harness([field("你好 派 agent 呢"), field("你好 派 agent 呢"), field("你好 Pi agent 呢")]);

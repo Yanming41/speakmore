@@ -498,7 +498,10 @@ async function main() {
     try {
       words = await service?.learn({ inserted, edited }, { audioId });
     } catch (error) {
-      log.warn("learn_failed", { audio_id: audioId, error: String(error?.detail ?? error?.message ?? error).slice(0, 300) });
+      log.warn("learn_failed", {
+        audio_id: audioId,
+        error: String(error?.detail ?? error?.message ?? error).slice(0, 300),
+      });
       return;
     }
     if (!words) {

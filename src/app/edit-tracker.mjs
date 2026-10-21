@@ -113,7 +113,9 @@ export function createEditTracker({ readField, onEdited, log, wait = sleep, now 
      */
     track(paste) {
       current += 1;
-      run(current, paste).catch((error) => log.warn("edit_track_failed", { audio_id: paste.audioId, error: String(error) }));
+      run(current, paste).catch((error) =>
+        log.warn("edit_track_failed", { audio_id: paste.audioId, error: String(error) }),
+      );
     },
     /** 新的一次听写开始了：正在跟的那次收掉（下一次读之前） */
     stop() {

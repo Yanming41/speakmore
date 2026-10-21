@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CONTEXT_RULE, DICTIONARY_RULE, formatContext, formatDictionary, formatHints } from "../../../src/server/refine/context-prompt.mjs";
+import {
+  CONTEXT_RULE,
+  DICTIONARY_RULE,
+  formatContext,
+  formatDictionary,
+  formatHints,
+} from "../../../src/server/refine/context-prompt.mjs";
 
 test("没读到、读出错、被拦下时不给模型任何上下文", () => {
   assert.equal(formatContext(null), null);
