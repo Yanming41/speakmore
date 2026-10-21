@@ -113,7 +113,10 @@ export const POLISH_PROMPT = `你是语音输入法的整理引擎。用户对�
 /**
  * 发给模型的那条用户消息：原文放在标签里，后面跟一句提醒（同原生链路的 TASK_REMINDER：只给内容不给提醒时，
  * 模型偶尔会在成品前后多写东西）。
+ * hints 是屏幕上下文和个人词典（context-prompt.mjs 的 formatHints），放在原文前面：
+ * 系统提示词不动，和原生链路一样，每次都变的东西只进用户消息
  */
-export function polishInput(transcript) {
-  return `${OPEN}\n${transcript}\n${CLOSE}\n\n把上面${OPEN}里的内容整理成成品文字，只输出成品。`;
+export function polishInput(transcript, hints = null) {
+  const input = `${OPEN}\n${transcript}\n${CLOSE}\n\n把上面${OPEN}里的内容整理成成品文字，只输出成品。`;
+  return hints ? `${hints}\n\n${input}` : input;
 }

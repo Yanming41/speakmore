@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTranslator } from "../../../src/i18n/index.mjs";
 import { ModelError } from "../../../src/server/providers/errors.mjs";
+import { formatHints } from "../../../src/server/refine/context-prompt.mjs";
 import { createLocalRefiner } from "../../../src/server/refine/local.mjs";
 
 const zh = createTranslator("zh-CN");
@@ -53,10 +54,20 @@ test("录音 → 统一格式 → 本地转写 → 润色；和原生链路一�
   assert.equal(await refiner.refine(audio, { mimeType: "audio/webm", signal, audioId: "a1" }), "成品：原文");
   assert.deepEqual(seen.decoded, [{ audio, mimeType: "audio/webm" }]);
   assert.equal(seen.transcribed[0], SAMPLES);
-  assert.deepEqual(seen.polished, [{ text: "原文", options: { signal, audioId: "a1" } }]);
+  assert.deepEqual(seen.polished, [{ text: "原文", options: { signal, audioId: "a1", hints: null } }]);
   await refiner.prepare();
   await refiner.warmUp();
   assert.equal(polisher.warmUps, 1);
+});
+
+test("屏幕上下文和个人词典写成一段，交给润色那一跳（和原生链路同一种写法）", async () => {
+  const { seen, decode, transcriber, polisher } = parts();
+  const refiner = createLocalRefiner({ transcriber, polisher, log: recordingLog(), decode });
+  const context = { app: "Discord", screen_text: "Pi agent" };
+  const dictionary = [{ term: "SpeakMore", heard: ["斯皮克摩尔"] }];
+  await refiner.refine(Buffer.from("webm"), { mimeType: "audio/webm", audioId: "a1", context, dictionary });
+  assert.equal(seen.polished[0].options.hints, formatHints({ context, dictionary }));
+  assert.match(seen.polished[0].options.hints, /SpeakMore（常被听成：斯皮克摩尔）/);
 });
 
 test("每次记一条日志：两跳各花了多久、原文多长，不记原文和成品", async () => {

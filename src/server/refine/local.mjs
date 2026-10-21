@@ -2,6 +2,7 @@ import { msg, problemOf } from "../../i18n/index.mjs";
 import { SPEECH_SAMPLE_RATE } from "../audio/pcm.mjs";
 import { toSpeech } from "../audio/transcode.mjs";
 import { ModelError } from "../providers/errors.mjs";
+import { formatHints } from "./context-prompt.mjs";
 
 // 本地转写链路：录音 → 统一成 16 kHz 单声道 → 转写（第一跳，本机模型或云端模型）→ 纯文字模型润色（第二跳）→ 成品。
 // 和原生链路（refiner.mjs）平级，对外的接口一样（warmUp、prepare、refine），服务端不用知道走的是哪一条。
@@ -58,7 +59,11 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
     /** 开口时没什么要先备的：模型一直装在转写进程里 */
     async prepare() {},
 
-    async refine(audio, { mimeType, signal, audioId = null }) {
+    /**
+     * context、dictionary 同原生链路（refiner.mjs）：开口时读到的屏幕上下文和个人词典。
+     * 转写那一跳用不上（本机模型不吃提示），交给润色那一跳认词
+     */
+    async refine(audio, { mimeType, signal, audioId = null, context = null, dictionary = null }) {
       const startedAt = performance.now();
       let samples;
       try {
@@ -93,7 +98,7 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
       }
       // 转写的这段时间里用户已经断开了：润色要花钱，不必再发
       signal?.throwIfAborted();
-      const refined = await polisher.polish(transcript, { signal, audioId });
+      const refined = await polisher.polish(transcript, { signal, audioId, hints: formatHints({ context, dictionary }) });
       // 只记长度和耗时：原文和成品都是用户说的话
       log.info("local_refined", {
         audio_id: audioId,

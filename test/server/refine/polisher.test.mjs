@@ -54,6 +54,15 @@ test("原文交给模型，成品照样经过收尾（繁转简、去句末句�
   assert.equal(requests[0].user, polishInput("这个 bug 我我看了一下"));
 });
 
+test("有屏幕上下文和词典时放在原文前面，同一条用户消息里；系统提示词不变", async () => {
+  const { client, requests } = fakeClient({ text: "Pi agent 好用", problem: null, usage: USAGE });
+  await polisherWith(client).polish("派 agent 好用", { hints: "<个人词典>\nPi agent\n</个人词典>" });
+  assert.equal(requests[0].system, POLISH_PROMPT);
+  assert.equal(requests[0].user, polishInput("派 agent 好用", "<个人词典>\nPi agent\n</个人词典>"));
+  assert.ok(requests[0].user.startsWith("<个人词典>"));
+  assert.ok(requests[0].user.includes("<原文>\n派 agent 好用\n</原文>"));
+});
+
 test("原文是空的（没转出字）：不调模型，成品是空的", async () => {
   const { client, requests } = fakeClient();
   const polisher = polisherWith(client);

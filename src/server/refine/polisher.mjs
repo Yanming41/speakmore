@@ -20,7 +20,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
  * @param {string} [options.apiKey] 只用来从报错里抹掉它
  * @param {(record: object) => void} [options.onCall] 记账，见 meter.mjs
  * @param {string} [options.prompt] 系统提示词。调提示词时评测脚本（scripts/dev/eval-prompt.mjs）换成候选的版本
- * @returns {{ warmUp(): Promise<void>, polish(transcript: string, o: { signal?: AbortSignal, audioId?: string }): Promise<string> }}
+ * @returns {{ warmUp(): Promise<void>, polish(transcript: string, o: { signal?: AbortSignal, audioId?: string, hints?: string | null }): Promise<string> }}
  *   出错时抛的都是 ModelError
  */
 export function createPolisher({
@@ -52,14 +52,16 @@ export function createPolisher({
 
     /**
      * @param {string} transcript 本地转写出的原文
+     * @param {{ signal?: AbortSignal, audioId?: string, hints?: string | null }} [options] hints：屏幕上下文和个人词典
+     *   （context-prompt.mjs 的 formatHints），没有是 null
      * @returns {Promise<string>} 成品文字；原文是空的、或者模型判断没有要输入的内容时是空字符串
      */
-    async polish(transcript, { signal, audioId = null } = {}) {
+    async polish(transcript, { signal, audioId = null, hints = null } = {}) {
       // 没转出字（静音、只有噪声）就不必花这一次请求
       if (transcript.trim() === "") return "";
       try {
         const reply = await metered("dictation", audioId, () =>
-          client.complete({ system: prompt, user: polishInput(transcript), signal: withTimeout(signal) }),
+          client.complete({ system: prompt, user: polishInput(transcript, hints), signal: withTimeout(signal) }),
         );
         if (reply.problem) throw new LocalizedError(reply.problem);
         return textFromModelOutput(reply.text);
