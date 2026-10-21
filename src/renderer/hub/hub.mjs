@@ -1,9 +1,9 @@
 import { localize, t } from "../shared/i18n.mjs";
+import { createContextOptions } from "./context-options.mjs";
 import { createDictionary } from "./dictionary.mjs";
 import { createHistory } from "./history.mjs";
 import { createHome } from "./home.mjs";
 import { createModePicker } from "./mode-picker.mjs";
-import { createContextOptions } from "./context-options.mjs";
 import { createModels } from "./models.mjs";
 import { createPresetPicker } from "./preset-picker.mjs";
 import { createSettings, fixTarget } from "./settings.mjs";

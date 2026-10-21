@@ -26,6 +26,7 @@ import { presetsFor } from "../models/presets.mjs";
 import { CHAT_VENDORS, formatChatChoice } from "../server/chat/vendors.mjs";
 import { describeRoute, keyVendorOf, MODES } from "../server/modes.mjs";
 import { formatModelChoice, PROVIDERS } from "../server/providers/index.mjs";
+import { limitScreenText } from "../server/refine/context-prompt.mjs";
 import { findVendor, VENDORS } from "../server/vendors.mjs";
 import { adoptAppKeys } from "../storage/app-keys.mjs";
 import { openDictionary } from "../storage/dictionary.mjs";
@@ -33,7 +34,6 @@ import { openHistory } from "../storage/history.mjs";
 import { migrateLegacyData } from "../storage/legacy.mjs";
 import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } from "../storage/paths.mjs";
 import { findSnapshots, newTerms } from "../storage/rime.mjs";
-import { limitScreenText } from "../server/refine/context-prompt.mjs";
 import {
   ACCELERATIONS,
   DICTIONARY_HINTS,
@@ -107,7 +107,11 @@ const PROVIDER = keyVendorOf(ROUTE) ?? null;
 const thinkingFor = (provider) => (provider?.thinkingLevels ? SETTINGS.thinking.value : null);
 const WINDOWS = process.platform === "win32";
 /** 模型页"上下文"能调的三项和各自的选项 */
-const CONTEXT_OPTIONS = { screenText: SCREEN_TEXT_LIMITS, recentCount: RECENT_COUNTS, dictionaryHint: DICTIONARY_HINTS };
+const CONTEXT_OPTIONS = {
+  screenText: SCREEN_TEXT_LIMITS,
+  recentCount: RECENT_COUNTS,
+  dictionaryHint: DICTIONARY_HINTS,
+};
 /**
  * 菜单栏图标：印章上的五道声波。macOS 上文件名带 Template，系统按菜单栏的深浅反色，@2x 那张由系统自己挑；
  * Windows 的通知区域不会反色，用带颜色的应用图标，.ico 里各个尺寸都有（scripts/build/make-icon.sh）
@@ -878,7 +882,10 @@ async function main() {
       theme: { value: theme.id, choices: THEMES.map(({ id }) => id) },
       barHint: currentBarHint(),
       contextOptions: Object.fromEntries(
-        Object.entries(CONTEXT_OPTIONS).map(([name, choices]) => [name, { value: currentSettings()[name].value, choices }]),
+        Object.entries(CONTEXT_OPTIONS).map(([name, choices]) => [
+          name,
+          { value: currentSettings()[name].value, choices },
+        ]),
       ),
       language: { value: languageSetting, locale },
       // 开机启动登记的是"这个应用"；从终端启动时登记上去的会是 Electron 本身，所以只在装成应用后开放
