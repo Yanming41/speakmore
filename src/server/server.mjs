@@ -8,6 +8,7 @@ import {
   parseClientMessage,
   ServerType,
 } from "./protocol/protocol.mjs";
+import { createContextPoller } from "./context-poller.mjs";
 import { RecordingSession } from "./protocol/session.mjs";
 
 export const WS_PATH = "/ws/rt_voice_flow";
@@ -82,8 +83,8 @@ function handleConnection(socket, { refiner, captureContext, dictionary, log, ma
   let session = null;
   /** 正在进行的整理，连接断开时用来取消 */
   const refining = new Set();
-  /** 每次录音开口时读的屏幕上下文：audio_id → Promise（读不到时是 null，从不 reject） */
-  const contexts = new Map();
+  /** 录音过程中每秒读一次屏幕上下文，整理时用最新的那份（context-poller.mjs） */
+  const contexts = captureContext ? createContextPoller({ capture: captureContext, log }) : null;
 
   const send = (kind, value) => {
     if (socket.readyState !== WebSocket.OPEN) {
@@ -108,22 +109,11 @@ function handleConnection(socket, { refiner, captureContext, dictionary, log, ma
         if (session) {
           // 客户端取消录音时不发 end_audio，直接开始下一次
           log.info("session_abandoned", { audio_id: session.audioId, chunks: session.chunkCount });
-          contexts.delete(session.audioId);
+          contexts?.drop(session.audioId);
         }
         session = new RecordingSession(message.audioId, { maxTotalBytes: maxAudioBytes });
-        // 开口这一刻读：焦点还在用户要输入的地方。说话的这几秒正好读完，不占整理的时间
-        if (captureContext) {
-          const audioId = message.audioId;
-          contexts.set(
-            audioId,
-            Promise.resolve()
-              .then(() => captureContext(audioId))
-              .catch((error) => {
-                log.warn("context_failed", { audio_id: audioId, error: String(error?.message ?? error) });
-                return null;
-              }),
-          );
-        }
+        // 开口这一刻先读一次（焦点还在用户要输入的地方），之后说话的过程中每秒再读一次
+        contexts?.start(message.audioId);
         // 用户开口了：让模型那边先备好要用的东西（Gemini 建提示词缓存），说完整理时就用得上。
         // 不等它；备不好只是这一次贵一点，记一笔就算了
         Promise.resolve()
@@ -145,14 +135,16 @@ function handleConnection(socket, { refiner, captureContext, dictionary, log, ma
   };
 
   const onChunk = (data) => {
-    const { index, size } = requireSession().addChunk(data);
+    const current = requireSession();
+    const { index, size } = current.addChunk(data);
+    contexts?.alive(current.audioId);
     send(ServerType.CHUNK_RECEIVED, { index, server_t: Date.now(), size });
   };
 
   const finish = async (finished) => {
     const context = { audio_id: finished.audioId, chunks: finished.chunkCount, bytes: finished.totalBytes };
     if (finished.chunkCount === 0) {
-      contexts.delete(finished.audioId);
+      contexts?.drop(finished.audioId);
       log.warn("no_audio", context);
       send(ServerType.PROCESSING_ERROR, {
         audio_id: finished.audioId,
@@ -172,8 +164,7 @@ function handleConnection(socket, { refiner, captureContext, dictionary, log, ma
     const abort = new AbortController();
     refining.add(abort);
     const startedAt = performance.now();
-    const screenContext = (await contexts.get(finished.audioId)) ?? null;
-    contexts.delete(finished.audioId);
+    const screenContext = (await contexts?.finish(finished.audioId)) ?? null;
     try {
       const refinedText = await refiner.refine(finished.merge(), {
         mimeType: finished.mimeType,
@@ -250,6 +241,7 @@ function handleConnection(socket, { refiner, captureContext, dictionary, log, ma
   socket.on("close", (code) => {
     if (session) log.info("session_abandoned", { audio_id: session.audioId, chunks: session.chunkCount, code });
     session = null;
+    contexts?.dropAll();
     for (const abort of refining) abort.abort();
   });
 }
