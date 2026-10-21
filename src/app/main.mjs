@@ -51,12 +51,12 @@ import { insights } from "../usage/insights.mjs";
 import { usageReport } from "../usage/report.mjs";
 import { createDelivery } from "./delivery.mjs";
 import { createEditTracker } from "./edit-tracker.mjs";
-import { createRecentDictations } from "./recent-dictations.mjs";
 import { helperPaths, startHelper } from "./helper.mjs";
 import { createKeyManager } from "./keys/key-manager.mjs";
 import { createKeyStore } from "./keys/key-store.mjs";
 import { describePlaza, loadPriceBook } from "./model-plaza.mjs";
 import { createModeSwitch } from "./modes.mjs";
+import { createRecentDictations } from "./recent-dictations.mjs";
 import { startService } from "./service.mjs";
 import { summarizeSetup, summaryAsText } from "./setup-state.mjs";
 

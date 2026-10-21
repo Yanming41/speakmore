@@ -58,12 +58,18 @@ test("上下文被拦下时词典照样交给模型；两样都没有时是 null
 test("前几次听写：编上号、先说的在前，跟着规矩；没有时不出这一段", () => {
   assert.equal(formatRecent([]), null);
   assert.equal(formatRecent(null), null);
-  assert.equal(formatRecent(["用 Pi agent 跑一下", "好"]), `<前几次听写>\n1. 用 Pi agent 跑一下\n2. 好\n</前几次听写>\n${RECENT_RULE}`);
+  assert.equal(
+    formatRecent(["用 Pi agent 跑一下", "好"]),
+    `<前几次听写>\n1. 用 Pi agent 跑一下\n2. 好\n</前几次听写>\n${RECENT_RULE}`,
+  );
 });
 
 test("三样一起时按 屏幕、前几次听写、词典 排", () => {
   const text = formatHints({ context: { app: "Discord" }, recent: ["上一句"], dictionary: [{ term: "Pi" }] });
   const order = ["<屏幕上下文>", "<前几次听写>", "<个人词典>"].map((tag) => text.indexOf(tag));
-  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+  );
   assert.ok(order[0] >= 0);
 });
