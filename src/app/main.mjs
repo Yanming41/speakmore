@@ -444,14 +444,33 @@ async function main() {
   const notify = (message) => tellBar("notice", message);
   /** 悬浮条上方的操作提示开不开（设置里的 barHint，on / off）。每次现读：被环境变量盖着时是环境变量里的 */
   const currentBarHint = () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).barHint.value;
+  let barPinTimer;
+  /** 把条钉在最顶上：所有桌面（含全屏空间）可见、最高层，并挪回鼠标所在那块屏的底部中间 */
+  const pinBar = () => {
+    // 不跳过进程类型切换：visibleOnFullScreen 正是靠这一下才进得了全屏空间
+    bar.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    bar.setAlwaysOnTop(true, "screen-saver", 1);
+    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const x = Math.round(workArea.x + (workArea.width - BAR_SIZE.width) / 2);
+    const y = workArea.y + workArea.height - BAR_SIZE.height;
+    const now = bar.getBounds();
+    if (now.x !== x || now.y !== y) bar.setBounds({ ...BAR_SIZE, x, y });
+  };
   ipcMain.on("bar:set-visible", (_event, visible) => {
     if (visible) {
-      // 每次显示前重新声明一遍"所有桌面可见 + 最高层"：切过全屏空间后系统可能把层级降回去
-      bar.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-      bar.setAlwaysOnTop(true, "screen-saver");
+      pinBar();
       bar.showInactive();
+      bar.moveTop();
+      // 显示期间每 300 ms 再钉一次：切全屏空间、别的应用抢层级之后都能拉回来
+      clearInterval(barPinTimer);
+      barPinTimer = setInterval(() => {
+        if (bar.isDestroyed() || !bar.isVisible()) return clearInterval(barPinTimer);
+        pinBar();
+        bar.moveTop();
+      }, 300);
       return;
     }
+    clearInterval(barPinTimer);
     bar.hide();
     // 条不在屏幕上时什么都不该截着。页面自己会说"不截了"，这里再说一遍是保险：
     // 万一它漏说了，esc 会一直被吞掉，在哪个应用里都按不出来
