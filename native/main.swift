@@ -927,6 +927,13 @@ func showBar(view next: String, text: String, hint: [HintPart], controls: Bool) 
             context.duration = 0.2
             panel.animator().alphaValue = 1
         }
+        // "条没出来"时先看这条：窗口在不在当前桌面、是不是被挡住了、层级多少、前台是谁
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            emit(["event": "bar_state", "visible": panel.isVisible, "on_active_space": panel.isOnActiveSpace,
+                  "occluded": !panel.occlusionState.contains(.visible), "alpha": Double(panel.alphaValue),
+                  "level": panel.level.rawValue, "frame": NSStringFromRect(panel.frame),
+                  "front_app": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""])
+        }
     }
     if barTimer == nil {
         // 动画一秒 30 帧；每半秒再往最前面放一次，就算有别的窗口抢到上面也能拉回来

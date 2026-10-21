@@ -669,6 +669,9 @@ async function main() {
         setupChanged();
         notify(msg("bar.helperStopped", { hotkey: hotkeyName(hotkey) }));
         break;
+      case "bar_state":
+        log.info("bar_state", { ...event, event: undefined });
+        break;
       case "captured":
         // 原生画的条：小帮手按自己画的位置截了这几块。"点了按钮没反应"时先看这条
         log.info("bar_capture", { regions: event.regions });
