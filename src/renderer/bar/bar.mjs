@@ -167,7 +167,9 @@ window.speakmore.onInput((event) => {
 });
 
 window.speakmore.onBarControls(ui.setControls);
+// 先听着变化，再问一次现在的：小帮手可能在这个页面加载完之前就起来了，那时发的通知收不到
 window.speakmore.onBarNative(ui.setNative);
+ui.setNative(await window.speakmore.barNative());
 
 window.speakmore.onNotice((message) => {
   // 权限之类的提醒只在空闲时显示，不打断正在进行的听写

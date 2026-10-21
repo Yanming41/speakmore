@@ -803,6 +803,8 @@ async function main() {
   }
 
   handle("config:get", () => ({ serverUrl, hotkey, barControls, barHint: currentBarHint() }));
+  // 条由谁画：页面加载完自己来问一次。小帮手常常比页面先起来，那时发的 bar:native 页面还没在听，会丢
+  handle("bar:native-get", () => helperDrawsBar);
   handle("dictation:deliver", async (_event, payload) => {
     const result = await delivery.completed(payload);
     // 只记长度：成品是用户说的话，不进日志
