@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createEditTracker, insertedNow } from "../../src/app/edit-tracker.mjs";
+import { createEditTracker, insertedNow, notFoundShape } from "../../src/app/edit-tracker.mjs";
 
 /**
  * 按顺序回放输入框的读数；时间只在 wait 里往前走，不真等。
@@ -137,4 +137,40 @@ test("贴的那段现在是什么：前后两截都还在原处才认得出", ()
   assert.equal(insertedNow("前后", { prefix: "前", suffix: "后" }), "");
   assert.equal(insertedNow("后", { prefix: "前", suffix: "后" }), null);
   assert.equal(insertedNow("前X", { prefix: "前", suffix: "后" }), null);
+});
+
+test("贴完一开始框里还没有贴的字，过一会儿落进来了：照样跟，记一笔来得晚", async () => {
+  const h = harness([field("前 "), field("前 "), field("前 派 agent"), field("前 Pi agent"), field("前 Pi agent", { enter: 1 })]);
+  h.tracker.track({ audioId: "a1", inserted: "派 agent" });
+  await h.done;
+  assert.deepEqual(h.marks.slice(0, 3), [true, true, true]);
+  assert.deepEqual(h.logs.find((l) => l.event === "edit_track_found_late"), {
+    event: "edit_track_found_late",
+    audio_id: "a1",
+    attempts: 3,
+    ms: 800,
+  });
+  assert.equal(h.edits[0].edited, "Pi agent");
+});
+
+test("1.5 秒内一直找不到：放弃，日志只记长度和样子", async () => {
+  const h = harness([field("派  agent 后")]);
+  h.tracker.track({ audioId: "a1", inserted: "派 agent" });
+  await h.done;
+  const skipped = h.logs.find((l) => l.event === "edit_track_skipped");
+  assert.equal(skipped.why, "inserted_not_found");
+  assert.equal(skipped.attempts, 5);
+  assert.equal(skipped.ms, 1400);
+  assert.equal(skipped.found_ignoring_space, true);
+  assert.ok(!JSON.stringify(skipped).includes("agent"));
+});
+
+test("找不到时的样子：去掉空白找得到、只找得到开头", () => {
+  assert.deepEqual(notFoundShape("今天 开会", "今天开会"), {
+    field_chars: 5,
+    inserted_chars: 4,
+    found_ignoring_space: true,
+    found_head: true,
+  });
+  assert.equal(notFoundShape("别的字", "今天开会").found_head, false);
 });
