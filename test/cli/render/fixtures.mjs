@@ -49,6 +49,7 @@ export const settings = {
   screenText: { value: "3000", source: "default" },
   recentCount: { value: "0", source: "default" },
   dictionaryHint: { value: "on", source: "default" },
+  shadowAsr: { value: "off", source: "default" },
   theme: { value: "ink", source: "default" },
   language: { value: "system", source: "default" },
 };

@@ -6,6 +6,7 @@
 import { LocalizedError, msg, problemOf } from "../i18n/index.mjs";
 import { findModel } from "../models/catalog.mjs";
 import { startTranscriber } from "../server/asr/start.mjs";
+import { toSpeech } from "../server/audio/transcode.mjs";
 import { createModeRefiner, describeRoute, keyVendorOf, usesLocalModel } from "../server/modes.mjs";
 import { startServer, WS_PATH } from "../server/server.mjs";
 
@@ -25,9 +26,14 @@ import { startServer, WS_PATH } from "../server/server.mjs";
  * @param {(audioId: string) => Promise<object | null>} [options.captureContext] 开口时读一次屏幕上下文（server/server.mjs）
  * @param {() => object[]} [options.dictionary] 个人词典，整理时现读（server/server.mjs）
  * @param {() => string[]} [options.recent] 前几次听写的成品，整理时现读（app/recent-dictations.mjs）
+ * @param {() => string | null} [options.shadow] 影子转写用哪个本机模型（设置里的 shadowAsr），不开是 null。
+ *   原生链路整理完以后，后台再用这个模型把同一段录音逐字转一遍，交给 onShadow 存下来，不显示、不影响上屏。
+ *   用来量 Gemini 被上下文带偏的情况有多常见
+ * @param {(record: object) => void} [options.onShadow] 一次影子转写的结果
  * @param {"auto" | "cpu"} [options.acceleration] 本地模型用不用显卡（设置里的 acceleration），换了调 setAcceleration
  * @param {typeof createModeRefiner} [options.createRefiner] 测试时换成假的
  * @param {typeof startTranscriber} [options.startLocal] 测试时换成假的
+ * @param {typeof toSpeech} [options.decode] 影子转写解录音用，测试时换成假的
  */
 export async function startService({
   log,
@@ -39,9 +45,12 @@ export async function startService({
   captureContext = null,
   dictionary = null,
   recent = null,
+  shadow = () => null,
+  onShadow = () => {},
   acceleration: initialAcceleration = "auto",
   createRefiner = createModeRefiner,
   startLocal = startTranscriber,
+  decode = toSpeech,
 }) {
   /** 正在走的路线。换一条当场换上（setRoute），要的 key 之后由 key 管理装上（useKey） */
   let route = initialRoute;
@@ -76,8 +85,8 @@ export async function startService({
 
   /** 让本地模型跟着路线走：要的是别的模型就换，不走本地转写就卸掉；没下载的停在 missing；上次没装上的再装一次 */
   function followRoute() {
-    // 第一跳交给云端时没有本地模型要装
-    const wanted = usesLocalModel(route) ? route.transcriber : null;
+    // 第一跳交给云端时没有本地模型要装；原生链路开着影子转写时装影子用的那个
+    const wanted = usesLocalModel(route) ? route.transcriber : route.mode === "native" ? shadow() : null;
     if (wanted && !models.isInstalled(wanted)) {
       releaseLocal();
       if (local.state !== "missing" || local.model !== wanted) setLocal({ state: "missing", model: wanted });
@@ -142,6 +151,31 @@ export async function startService({
     },
   };
 
+  /**
+   * 影子转写：原生链路的成品出来以后，后台用本机模型把同一段录音逐字转一遍。不等它、出错也只记日志
+   * @param {Buffer} audio
+   * @param {{ mimeType: string, audioId?: string }} options
+   * @param {string} refined 原生链路的成品
+   */
+  async function runShadow(audio, { mimeType, audioId }, refined) {
+    const local = loading?.transcriber;
+    if (!local) {
+      log.info("shadow_skipped", { audio_id: audioId, why: loading ? "model_loading" : "model_missing" });
+      return;
+    }
+    const startedAt = performance.now();
+    try {
+      const samples = await decode(audio, mimeType);
+      const { text } = await local.transcribe(samples, { audioId });
+      const ms = Math.round(performance.now() - startedAt);
+      // 日志只记长度和耗时，字存在录音旁边（onShadow）
+      log.info("shadow_transcribed", { audio_id: audioId, model: loading?.model, chars: text.length, refined_chars: refined.length, ms });
+      onShadow({ audioId, model: loading?.model, refiner: describeRoute(route), refined, transcript: text, ms });
+    } catch (error) {
+      log.warn("shadow_failed", { audio_id: audioId, error: String(error?.message ?? error) });
+    }
+  }
+
   const build = (nextRoute, apiKey, keys) =>
     createRefiner({ route: nextRoute, apiKey, keys, transcriber, log, onCall: onModelCall });
 
@@ -156,7 +190,9 @@ export async function startService({
     refiner: {
       async refine(audio, options) {
         if (!refiner) throw noKey();
-        return refiner.refine(audio, options);
+        const refined = await refiner.refine(audio, options);
+        if (route.mode === "native" && shadow() && typeof refined === "string") runShadow(audio, options, refined);
+        return refined;
       },
       /** 开口时先做的准备（Gemini 建提示词缓存）。还没有 key 时没什么可准备的 */
       async prepare() {

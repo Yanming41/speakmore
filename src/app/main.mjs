@@ -20,7 +20,7 @@ import {
 import { ALREADY_RUNNING_EXIT_CODE, startControlServer } from "../control.mjs";
 import { createTranslator, LocalizedError, msg, problemOf, resolveLocale } from "../i18n/index.mjs";
 import { alsoLogTo, log } from "../log.mjs";
-import { chipOf, downloadSize, MODELS, makerOf, measuredOn, SOURCES, tagsOn } from "../models/catalog.mjs";
+import { chipOf, DEFAULT_TRANSCRIBER, downloadSize, MODELS, makerOf, measuredOn, SOURCES, tagsOn } from "../models/catalog.mjs";
 import { createLocalModels, freeBytesAt } from "../models/library.mjs";
 import { presetsFor } from "../models/presets.mjs";
 import { CHAT_VENDORS, formatChatChoice } from "../server/chat/vendors.mjs";
@@ -273,6 +273,16 @@ async function main() {
         },
         onLocalModel: () => localModelChanged(),
         captureContext: (audioId) => captureContext(audioId),
+        // 影子转写：开着时用默认的本机模型（Qwen3-ASR），结果存在录音旁边（Recordings/<audio_id>.shadow.json）
+        shadow: () => (currentSettings().shadowAsr.value === "on" ? DEFAULT_TRANSCRIBER : null),
+        onShadow: ({ audioId, ...record }) => {
+          try {
+            mkdirSync(PATHS.recordingsDir, { recursive: true });
+            writeFileSync(join(PATHS.recordingsDir, `${audioId}.shadow.json`), JSON.stringify(record));
+          } catch (error) {
+            log.warn("shadow_save_failed", { audio_id: audioId, error: String(error) });
+          }
+        },
         // 交不交、交几条都看设置（模型页的"上下文"），每次整理时现读
         dictionary: () => (currentSettings().dictionaryHint.value === "on" ? dictionary.forPrompt() : null),
         recent: () => {

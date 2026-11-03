@@ -52,6 +52,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     screenText: { value: "3000", source: "default" },
     recentCount: { value: "0", source: "default" },
     dictionaryHint: { value: "on", source: "default" },
+    shadowAsr: { value: "off", source: "default" },
     theme: { value: "ink", source: "default" },
     language: { value: "system", source: "default" },
   });

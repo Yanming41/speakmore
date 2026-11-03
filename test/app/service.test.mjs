@@ -526,3 +526,35 @@ test("检查时装不上：照实抛出来，正在用的照旧", async (t) => {
   await assert.rejects(pending, /模型文件坏了/);
   assert.equal(service.localModel.state, "ready");
 });
+
+test("影子转写：原生链路照常回成品，后台再用本机模型转一遍交给 onShadow；不开时不装本机模型", async (t) => {
+  const { control, startLocal } = fakeLocal();
+  const shadows = [];
+  const service = await startService({
+    log: quietLog,
+    route: GEMINI,
+    models: fakeModels(),
+    startLocal,
+    decode: async () => new Float32Array(5),
+    shadow: () => "qwen3-asr-0.6b-q8",
+    onShadow: (record) => shadows.push(record),
+    createRefiner: () => fakeRefiner("Gemini 的成品"),
+  });
+  t.after(() => service.close());
+  assert.deepEqual(control.started, ["qwen3-asr-0.6b-q8"]);
+  control.finish();
+  await service.useKey("key-1");
+  await tick();
+  const reply = await dictateOnce(service.url);
+  assert.equal(reply.V.refined_text, "Gemini 的成品");
+  for (let i = 0; i < 5 && shadows.length === 0; i++) await tick();
+  assert.equal(shadows.length, 1);
+  assert.equal(shadows[0].refined, "Gemini 的成品");
+  assert.equal(shadows[0].transcript, "转写了 5");
+  assert.equal(shadows[0].model, "qwen3-asr-0.6b-q8");
+
+  const off = fakeLocal();
+  const plain = await startService({ log: quietLog, route: GEMINI, models: fakeModels(), startLocal: off.startLocal });
+  t.after(() => plain.close());
+  assert.deepEqual(off.control.started, []);
+});
