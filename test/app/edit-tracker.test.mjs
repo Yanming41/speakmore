@@ -140,16 +140,25 @@ test("贴的那段现在是什么：前后两截都还在原处才认得出", ()
 });
 
 test("贴完一开始框里还没有贴的字，过一会儿落进来了：照样跟，记一笔来得晚", async () => {
-  const h = harness([field("前 "), field("前 "), field("前 派 agent"), field("前 Pi agent"), field("前 Pi agent", { enter: 1 })]);
+  const h = harness([
+    field("前 "),
+    field("前 "),
+    field("前 派 agent"),
+    field("前 Pi agent"),
+    field("前 Pi agent", { enter: 1 }),
+  ]);
   h.tracker.track({ audioId: "a1", inserted: "派 agent" });
   await h.done;
   assert.deepEqual(h.marks.slice(0, 3), [true, true, true]);
-  assert.deepEqual(h.logs.find((l) => l.event === "edit_track_found_late"), {
-    event: "edit_track_found_late",
-    audio_id: "a1",
-    attempts: 3,
-    ms: 800,
-  });
+  assert.deepEqual(
+    h.logs.find((l) => l.event === "edit_track_found_late"),
+    {
+      event: "edit_track_found_late",
+      audio_id: "a1",
+      attempts: 3,
+      ms: 800,
+    },
+  );
   assert.equal(h.edits[0].edited, "Pi agent");
 });
 
