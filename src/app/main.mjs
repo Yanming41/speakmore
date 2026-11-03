@@ -283,7 +283,11 @@ async function main() {
         onLocalModel: () => localModelChanged(),
         captureContext: (audioId) => captureContext(audioId),
         // 影子转写：开着时用默认的本机模型（Qwen3-ASR），结果存在录音旁边（Recordings/<audio_id>.shadow.json）
-        shadow: () => (currentSettings().shadowAsr.value === "on" ? DEFAULT_TRANSCRIBER : null),
+        // 服务比 currentSettings 先建起来（启动时就要决定装不装本机模型），所以这里直接读设置
+        shadow: () =>
+          resolveSettings({ file: PATHS.settingsFile, env: process.env }).shadowAsr.value === "on"
+            ? DEFAULT_TRANSCRIBER
+            : null,
         onShadow: ({ audioId, ...record }) => {
           try {
             mkdirSync(PATHS.recordingsDir, { recursive: true });
