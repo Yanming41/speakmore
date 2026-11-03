@@ -20,7 +20,16 @@ import {
 import { ALREADY_RUNNING_EXIT_CODE, startControlServer } from "../control.mjs";
 import { createTranslator, LocalizedError, msg, problemOf, resolveLocale } from "../i18n/index.mjs";
 import { alsoLogTo, log } from "../log.mjs";
-import { chipOf, DEFAULT_TRANSCRIBER, downloadSize, MODELS, makerOf, measuredOn, SOURCES, tagsOn } from "../models/catalog.mjs";
+import {
+  chipOf,
+  DEFAULT_TRANSCRIBER,
+  downloadSize,
+  MODELS,
+  makerOf,
+  measuredOn,
+  SOURCES,
+  tagsOn,
+} from "../models/catalog.mjs";
 import { createLocalModels, freeBytesAt } from "../models/library.mjs";
 import { presetsFor } from "../models/presets.mjs";
 import { CHAT_VENDORS, formatChatChoice } from "../server/chat/vendors.mjs";

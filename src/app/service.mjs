@@ -169,7 +169,13 @@ export async function startService({
       const { text } = await local.transcribe(samples, { audioId });
       const ms = Math.round(performance.now() - startedAt);
       // 日志只记长度和耗时，字存在录音旁边（onShadow）
-      log.info("shadow_transcribed", { audio_id: audioId, model: loading?.model, chars: text.length, refined_chars: refined.length, ms });
+      log.info("shadow_transcribed", {
+        audio_id: audioId,
+        model: loading?.model,
+        chars: text.length,
+        refined_chars: refined.length,
+        ms,
+      });
       onShadow({ audioId, model: loading?.model, refiner: describeRoute(route), refined, transcript: text, ms });
     } catch (error) {
       log.warn("shadow_failed", { audio_id: audioId, error: String(error?.message ?? error) });

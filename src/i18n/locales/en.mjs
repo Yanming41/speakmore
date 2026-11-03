@@ -112,7 +112,8 @@ export default {
         "How many of your recent dictations (last 10 minutes) go to the model as reference: 0 to 3. They can leak into the new text",
       dictionaryHint:
         "Whether your dictionary goes to the model as reference: on or off (it still keeps words either way)",
-      shadowAsr: "Shadow transcription: when on, after the native route finishes, an on-device model also transcribes the recording word for word and both results are saved next to it for comparison, never shown (download the on-device model first; takes effect after restart)",
+      shadowAsr:
+        "Shadow transcription: when on, after the native route finishes, an on-device model also transcribes the recording word for word and both results are saved next to it for comparison, never shown (download the on-device model first; takes effect after restart)",
       theme: "Which theme the windows use",
       language: "Interface language; system follows your Mac",
     },
