@@ -105,6 +105,8 @@ export default {
         "屏幕上的字最多交给模型多少个：0 不交（只交应用名和输入框），1000、3000、10000。太长模型容易照着屏幕乱补词",
       recentCount: "前几次听写的成品（10 分钟内）带几条给模型参考：0 到 3。带了容易把上一句的内容写进这一句",
       dictionaryHint: "个人词典交不交给模型参考：on 交，off 不交（词典照样记）",
+      anchor:
+        "底稿纠错：off 不用；fix 本机先出底稿、模型只改听错的词；fix_clean 同时删口头禅。要先下载 SenseVoice 模型，没下载时照常整理",
       shadowAsr:
         "影子转写：off，或者一个转写服务的地址（到 /v1 为止，比如 http://100.127.0.92:8790/v1）。原生链路整理完后把录音交给它逐字转一遍，两个结果存在录音旁边对比，不显示",
       theme: "界面用哪套主题",
@@ -174,6 +176,15 @@ export default {
   recentCounts: {
     off: "不带",
     some: "{count} 条",
+  },
+  anchors: {
+    off: "不用",
+    fix: "只纠错",
+    fix_clean: "纠错并删口头禅",
+  },
+  anchorNotice: {
+    applied: "纠正了 {count} 处：{changes}",
+    removed: "（删掉）",
   },
   dictionaryHints: {
     on: "交",
@@ -362,6 +373,7 @@ export default {
       screenText: "屏幕文字上限",
       recentCount: "前几次听写",
       dictionaryHint: "个人词典",
+      anchor: "底稿纠错",
       failed: "上下文设置未能更改：{reason}",
     },
     title: "模型",

@@ -381,3 +381,46 @@ test("学词：这一家没有纯文字问答时是 null", async () => {
   const { refiner } = refinerWith(fakeClient([]));
   assert.equal(await refiner.learn({ inserted: "a", edited: "b" }), null);
 });
+
+// ---------- 底稿纠错：本机出底稿，模型只回改动清单 ----------
+
+function anchorWith(draft, { mode = "fix", results = [] } = {}) {
+  return {
+    mode: () => mode,
+    draft: async () => {
+      if (draft instanceof Error) throw draft;
+      return draft;
+    },
+    onResult: (result) => results.push(result),
+  };
+}
+
+test("底稿纠错：模型回的清单按底稿改，改了哪几处交给 onResult；底稿放在录音后面那句话里", async () => {
+  const client = fakeClient(['{"edits":[{"from":"派","to":"Pi","why":"屏幕上有"}]}']);
+  const results = [];
+  const { refiner } = refinerWith(client, { anchor: anchorWith("用派跑一下", { results }) });
+  assert.equal(await refiner.refine(Buffer.from("rec"), { mimeType: "audio/wav", audioId: "a1" }), "用Pi跑一下");
+  assert.match(client.calls[0].reminder, /<底稿>\n用派跑一下\n<\/底稿>/);
+  assert.notEqual(client.calls[0].systemPrompt, SYSTEM_PROMPT);
+  assert.deepEqual(results, [
+    { audioId: "a1", mode: "fix", applied: [{ from: "派", to: "Pi", why: "屏幕上有" }], rejected: 0 },
+  ]);
+});
+
+test("底稿纠错：清单读不懂时直接用底稿；底稿出不来时走原来的整理（不让听写失败）", async () => {
+  const unreadable = fakeClient(["我觉得没问题"]);
+  const first = refinerWith(unreadable, { anchor: anchorWith("底稿原文") });
+  assert.equal(await first.refiner.refine(Buffer.from("rec"), { mimeType: "audio/wav" }), "底稿原文");
+
+  const client = fakeClient(["原来的整理结果"]);
+  const second = refinerWith(client, { anchor: anchorWith(new Error("模型没装")) });
+  assert.equal(await second.refiner.refine(Buffer.from("rec"), { mimeType: "audio/wav" }), "原来的整理结果");
+  assert.equal(client.calls[0].systemPrompt, SYSTEM_PROMPT);
+});
+
+test("底稿纠错：设置是 off 时完全不碰底稿", async () => {
+  const client = fakeClient(["正常成品"]);
+  const { refiner } = refinerWith(client, { anchor: anchorWith("不该用到", { mode: "off" }) });
+  assert.equal(await refiner.refine(Buffer.from("rec"), { mimeType: "audio/wav" }), "正常成品");
+  assert.equal(client.calls[0].systemPrompt, SYSTEM_PROMPT);
+});

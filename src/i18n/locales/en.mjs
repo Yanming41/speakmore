@@ -113,6 +113,8 @@ export default {
         "How many of your recent dictations (last 10 minutes) go to the model as reference: 0 to 3. They can leak into the new text",
       dictionaryHint:
         "Whether your dictionary goes to the model as reference: on or off (it still keeps words either way)",
+      anchor:
+        "Draft correction: off; fix (an on-device draft first, the model only fixes misheard words) or fix_clean (also removes fillers). Needs the SenseVoice model downloaded; without it dictation works as usual",
       shadowAsr:
         "Shadow transcription: off, or the address of a transcription service (up to /v1, e.g. http://100.127.0.92:8790/v1). After the native route finishes, the recording is also transcribed there word for word and both results are saved next to it for comparison, never shown",
       theme: "Which theme the windows use",
@@ -183,6 +185,15 @@ export default {
   recentCounts: {
     off: "None",
     some: "{count}",
+  },
+  anchors: {
+    off: "Off",
+    fix: "Fix words only",
+    fix_clean: "Fix words and remove fillers",
+  },
+  anchorNotice: {
+    applied: "Corrected {count}: {changes}",
+    removed: "(removed)",
   },
   dictionaryHints: {
     on: "On",
@@ -372,6 +383,7 @@ export default {
       screenText: "On-screen text limit",
       recentCount: "Recent dictations",
       dictionaryHint: "Personal dictionary",
+      anchor: "Draft correction",
       failed: "Context setting not changed: {reason}",
     },
     title: "Models",

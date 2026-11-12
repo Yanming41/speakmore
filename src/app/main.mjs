@@ -36,6 +36,7 @@ import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } fro
 import { findSnapshots, newTerms } from "../storage/rime.mjs";
 import {
   ACCELERATIONS,
+  ANCHORS,
   DICTIONARY_HINTS,
   HOTKEY_IDS,
   hotkeyName,
@@ -111,6 +112,7 @@ const CONTEXT_OPTIONS = {
   screenText: SCREEN_TEXT_LIMITS,
   recentCount: RECENT_COUNTS,
   dictionaryHint: DICTIONARY_HINTS,
+  anchor: ANCHORS,
 };
 /**
  * 菜单栏图标：印章上的五道声波。macOS 上文件名带 Template，系统按菜单栏的深浅反色，@2x 那张由系统自己挑；
@@ -278,6 +280,15 @@ async function main() {
         shadow: () => {
           const value = resolveSettings({ file: PATHS.settingsFile, env: process.env }).shadowAsr.value;
           return value === "off" ? null : value;
+        },
+        anchor: () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).anchor.value,
+        onAnchor: ({ applied }) => {
+          if (applied.length === 0) return;
+          const changes = applied
+            .map(({ from, to }) => `${from} → ${to === "" ? msg("anchorNotice.removed") : to}`)
+            .join("；");
+          // 等成品先贴进去，提示再出来，免得被"完成"那一下盖掉
+          setTimeout(() => notify(msg("anchorNotice.applied", { count: applied.length, changes })), 600);
         },
         onShadow: ({ audioId, ...record }) => {
           try {

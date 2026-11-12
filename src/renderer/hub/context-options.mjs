@@ -6,7 +6,7 @@ import { describeError } from "../shared/setup-text.mjs";
 
 const $ = (id) => document.getElementById(id);
 
-/** 三项各对应页面上哪个下拉框，选项怎么写 */
+/** 各项对应页面上哪个下拉框，选项怎么写 */
 const FIELDS = {
   screenText: {
     id: "context-screen-text",
@@ -17,6 +17,7 @@ const FIELDS = {
     label: (value) => (value === "0" ? t("recentCounts.off") : t("recentCounts.some", { count: value })),
   },
   dictionaryHint: { id: "context-dictionary-hint", label: (value) => t(`dictionaryHints.${value}`) },
+  anchor: { id: "context-anchor", label: (value) => t(`anchors.${value}`) },
 };
 
 /**

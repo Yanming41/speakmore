@@ -2,6 +2,7 @@ import { LocalizedError, msg } from "../../i18n/index.mjs";
 import { toWav } from "../audio/transcode.mjs";
 import { toModelError } from "../providers/errors.mjs";
 import { findProvider } from "../providers/index.mjs";
+import { anchorRequest, anchorSystemPrompt, applyEdits, parseEdits } from "./anchor-prompt.mjs";
 import { formatHints } from "./context-prompt.mjs";
 import { LEARN_PROMPT, learnRequest, wordsFromReply } from "./learn-prompt.mjs";
 import { createMeter } from "./meter.mjs";
@@ -32,6 +33,9 @@ const DEFAULT_TIMEOUT_MS = 30_000;
  * @param {string} [options.apiKey] 只用来从报错里抹掉它
  * @param {(audio: Buffer, mimeType: string) => Promise<{ audio: Buffer, mimeType: string }>} [options.transcode]
  * @param {(record: object) => void} [options.onCall] 记账，见 meter.mjs
+ * @param {{ mode: () => "off" | "fix" | "fix_clean", draft: (audio: Buffer, mimeType: string, o: { signal?: AbortSignal, audioId?: string | null }) => Promise<string>, onResult: (result: { audioId: string | null, mode: string, applied: object[], rejected: number }) => void }} [options.anchor]
+ *   底稿纠错（anchor-prompt.mjs）。mode 每次整理时现读；draft 出底稿（本机转写）；onResult 交出这次改了哪几处。
+ *   底稿出不来、清单读不懂时退回原来的整理，从不让一次听写因此失败
  * @returns {{ warmUp(): Promise<void>, prepare(): Promise<void>, refine(audio: Buffer, o: { mimeType: string, signal?: AbortSignal, audioId?: string }): Promise<string> }}
  *   出错时抛的都是 ModelError
  */
@@ -45,6 +49,7 @@ export function createRefiner({
   log,
   transcode = toWav,
   onCall = () => {},
+  anchor = null,
 }) {
   const described = (error) => toModelError(error, { provider, apiKey, classify });
   const withTimeout = (signal) => {
@@ -53,6 +58,49 @@ export function createRefiner({
   };
 
   const metered = createMeter({ provider, log, onCall });
+
+  /**
+   * 底稿纠错：本机转写出底稿，模型听录音、看上下文，只回改动清单，代码按清单改。
+   * @returns {Promise<string | null>} 成品；底稿出不来或清单读不懂时是 null，调用方走原来的整理
+   */
+  async function refineByDraft(input, mode, { signal, audioId, context, dictionary, recent }) {
+    let draft;
+    try {
+      draft = (await anchor.draft(input.audio, input.mimeType, { signal, audioId })).trim();
+    } catch (error) {
+      log.warn("anchor_draft_failed", { audio_id: audioId, error: String(error?.message ?? error) });
+      return null;
+    }
+    // 底稿是空的：多半没人说话，让原来的整理去判断（它会回无人声标记）
+    if (draft === "") return null;
+    const reply = await metered("dictation", audioId, () =>
+      client.generate({
+        ...input,
+        systemPrompt: anchorSystemPrompt(mode === "fix_clean"),
+        reminder: anchorRequest(draft),
+        context: formatHints({ context, dictionary, recent }),
+        signal: withTimeout(signal),
+      }),
+    );
+    if (reply.problem) throw new LocalizedError(reply.problem);
+    let result;
+    try {
+      result = applyEdits(draft, parseEdits(reply.text), { clean: mode === "fix_clean" });
+    } catch (error) {
+      log.warn("anchor_edits_unreadable", { audio_id: audioId, error: String(error?.message ?? error) });
+      return draft;
+    }
+    // 日志只记个数和长度，改了什么交给 onResult（弹给用户看，不进日志）
+    log.info("anchor_applied", {
+      audio_id: audioId,
+      mode,
+      draft_chars: draft.length,
+      applied: result.applied.length,
+      rejected: result.rejected,
+    });
+    anchor.onResult({ audioId, mode, applied: result.applied, rejected: result.rejected });
+    return result.text;
+  }
 
   return {
     /**
@@ -93,6 +141,11 @@ export function createRefiner({
         const input = audioTypes.includes(mimeType)
           ? { audio, mimeType }
           : await timed(log, () => transcode(audio, mimeType));
+        const anchorMode = anchor?.mode() ?? "off";
+        if (anchorMode !== "off") {
+          const corrected = await refineByDraft(input, anchorMode, { signal, audioId, context, dictionary, recent });
+          if (corrected !== null) return corrected;
+        }
         const generateOnce = async () => {
           const reply = await metered("dictation", audioId, () =>
             client.generate({
@@ -149,8 +202,9 @@ async function timed(log, transcode) {
  * @param {string} options.apiKey
  * @param {string} [options.thinkingLevel] 只有 Gemini 用得上
  * @param {(record: object) => void} [options.onCall] 记账，见 createRefiner
+ * @param {object} [options.anchor] 底稿纠错，见 createRefiner
  */
-export async function createModelRefiner({ choice, apiKey, thinkingLevel, timeoutMs, log, onCall }) {
+export async function createModelRefiner({ choice, apiKey, thinkingLevel, timeoutMs, log, onCall, anchor }) {
   const provider = findProvider(choice.provider);
   if (!provider) throw new LocalizedError(msg("key.unknownProvider", { id: choice.provider }));
   const adapter = await provider.load();
@@ -163,6 +217,7 @@ export async function createModelRefiner({ choice, apiKey, thinkingLevel, timeou
     timeoutMs,
     log,
     onCall,
+    anchor,
   });
 }
 

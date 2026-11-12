@@ -63,6 +63,8 @@ export const SCREEN_TEXT_LIMITS = Object.freeze(["0", "1000", "3000", "10000"]);
 export const RECENT_COUNTS = Object.freeze(["0", "1", "2", "3"]);
 /** 个人词典交不交给模型整理时参考 */
 export const DICTIONARY_HINTS = Object.freeze(["on", "off"]);
+/** 底稿纠错：off 不用；fix 只纠错；fix_clean 纠错并删口头禅（server/refine/anchor-prompt.mjs） */
+export const ANCHORS = Object.freeze(["off", "fix", "fix_clean"]);
 const THINKING_LEVELS = findProvider("gemini").thinkingLevels;
 const LANGUAGES = [SYSTEM_LOCALE, ...LOCALES.map(({ id }) => id)];
 
@@ -242,7 +244,7 @@ export const SETTINGS = {
   },
   screenText: {
     env: "SPEAKMORE_SCREEN_TEXT",
-    default: "3000",
+    default: "1000",
     choices: SCREEN_TEXT_LIMITS,
     parse(value) {
       const id = value.trim();
@@ -272,6 +274,19 @@ export const SETTINGS = {
       return id;
     },
     label: (value) => msg(`dictionaryHints.${value}`),
+  },
+  anchor: {
+    // 底稿纠错：本机 SenseVoice 先出一份底稿，Gemini 听录音、看上下文，只返回"哪几处改成什么"，代码按清单改。
+    // 默认关：要先下载 SenseVoice 模型（models/catalog.mjs 的 sensevoice-small-q8）
+    env: "SPEAKMORE_ANCHOR",
+    default: "off",
+    choices: ANCHORS,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!ANCHORS.includes(id)) throw oneOf(ANCHORS);
+      return id;
+    },
+    label: (value) => msg(`anchors.${value}`),
   },
   shadowAsr: {
     // 影子转写：off，或者一个转写服务的地址（到 /v1 为止，OpenAI 那种 /audio/transcriptions）。

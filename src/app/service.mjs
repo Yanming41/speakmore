@@ -7,7 +7,7 @@ import { LocalizedError, msg, problemOf } from "../i18n/index.mjs";
 import { findModel } from "../models/catalog.mjs";
 import { postAudio } from "../server/asr/cloud/multipart.mjs";
 import { startTranscriber } from "../server/asr/start.mjs";
-import { toWav } from "../server/audio/transcode.mjs";
+import { toSpeech, toWav } from "../server/audio/transcode.mjs";
 import { createModeRefiner, describeRoute, keyVendorOf, usesLocalModel } from "../server/modes.mjs";
 import { startServer, WS_PATH } from "../server/server.mjs";
 
@@ -32,6 +32,9 @@ import { startServer, WS_PATH } from "../server/server.mjs";
  *   比如 Windows 上跑 Whisper large-v3 的 asr_remote），交给 onShadow 存下来，不显示、不影响上屏。
  *   用来量 Gemini 被上下文带偏的情况有多常见。不在本机转：Mac 上不多装模型、不多占算力
  * @param {(record: object) => void} [options.onShadow] 一次影子转写的结果
+ * @param {() => "off" | "fix" | "fix_clean"} [options.anchor] 底稿纠错开不开、哪一档（设置里的 anchor），整理时现读。
+ *   开了以后，原生链路用本机的 SenseVoice 先出底稿（没下载时说一声、照常整理），见 refine/anchor-prompt.mjs
+ * @param {(result: object) => void} [options.onAnchor] 一次底稿纠错改了哪几处（refiner.mjs 的 anchor.onResult）
  * @param {"auto" | "cpu"} [options.acceleration] 本地模型用不用显卡（设置里的 acceleration），换了调 setAcceleration
  * @param {typeof createModeRefiner} [options.createRefiner] 测试时换成假的
  * @param {typeof startTranscriber} [options.startLocal] 测试时换成假的
@@ -50,6 +53,8 @@ export async function startService({
   recent = null,
   shadow = () => null,
   onShadow = () => {},
+  anchor = () => "off",
+  onAnchor = () => {},
   acceleration: initialAcceleration = "auto",
   createRefiner = createModeRefiner,
   startLocal = startTranscriber,
@@ -190,8 +195,46 @@ export async function startService({
     }
   }
 
+  // ---------- 底稿纠错的本机转写器 ----------
+
+  /** 出底稿用的本机模型：不跟着路线走，要用时才装（第一次用或开口时预热），装失败的下次再试 */
+  const ANCHOR_MODEL = "sensevoice-small-q8";
+  let anchorTranscriber = null;
+
+  function anchorReady() {
+    if (!models?.isInstalled(ANCHOR_MODEL)) {
+      throw new LocalizedError(msg("local.modelMissing", { model: findModel(ANCHOR_MODEL).name, id: ANCHOR_MODEL }));
+    }
+    if (!anchorTranscriber) {
+      anchorTranscriber = startLocal({ modelId: ANCHOR_MODEL, modelsDir, log, acceleration });
+      anchorTranscriber.catch((error) => {
+        log.error("anchor_model_failed", { model: ANCHOR_MODEL, error: String(error?.stack ?? error) });
+        anchorTranscriber = null;
+      });
+    }
+    return anchorTranscriber;
+  }
+
+  const anchorOptions = {
+    mode: anchor,
+    async draft(audio, mimeType, { signal, audioId }) {
+      const samples = await toSpeech(audio, mimeType);
+      const { text } = await (await anchorReady()).transcribe(samples, { signal, audioId });
+      return text;
+    },
+    onResult: onAnchor,
+  };
+
   const build = (nextRoute, apiKey, keys) =>
-    createRefiner({ route: nextRoute, apiKey, keys, transcriber, log, onCall: onModelCall });
+    createRefiner({
+      route: nextRoute,
+      apiKey,
+      keys,
+      transcriber,
+      log,
+      onCall: onModelCall,
+      anchor: nextRoute.mode === "native" ? anchorOptions : null,
+    });
 
   followRoute();
 
@@ -211,6 +254,10 @@ export async function startService({
       },
       /** 开口时先做的准备（Gemini 建提示词缓存）。还没有 key 时没什么可准备的 */
       async prepare() {
+        // 底稿纠错开着时顺手把本机模型装上，说完话就不用等它
+        if (route.mode === "native" && anchor() !== "off" && models?.isInstalled(ANCHOR_MODEL)) {
+          anchorReady().catch(() => {});
+        }
         await refiner?.prepare?.();
       },
     },
@@ -383,6 +430,7 @@ export async function startService({
 
     async close() {
       releaseLocal();
+      (await anchorTranscriber?.catch(() => null))?.dispose();
       await server.close();
     },
   };

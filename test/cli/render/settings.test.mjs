@@ -38,7 +38,7 @@ test("设置逐项列出现在的值、从哪来、能填什么，后面是文�
   assert.match(text, /auto \/ cpu/);
   assert.match(text, /barHint\s+on\s+显示 · 默认/);
   assert.match(text, /context\s+on\s+读 · 默认/);
-  assert.match(text, /screenText\s+3000\s+最多 3000 字 · 默认/);
+  assert.match(text, /screenText\s+1000\s+最多 1000 字 · 默认/);
   assert.match(text, /recentCount\s+0\s+不带 · 默认/);
   assert.match(text, /on \/ off/);
   assert.match(text, /theme\s+ink\s+墨 · 默认/);
