@@ -6,10 +6,21 @@
  * 打开麦克风。参数照原版（docs/11-audio-recorder.md）：单声道，回声消除、降噪、自动增益全部关掉，
  * 把未加工的声音交给模型
  */
-export const openMicrophone = () =>
-  navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-  });
+const audioConstraints = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+
+/** @param {string} [deviceId] 设置里选的麦克风；空 = 系统默认。选的那支拔掉了就退回默认，并在控制台留一句 */
+export async function openMicrophone(deviceId = "") {
+  if (deviceId) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { ...audioConstraints, deviceId: { exact: deviceId } },
+      });
+    } catch (error) {
+      console.warn("selected microphone unavailable, falling back to system default:", error?.name);
+    }
+  }
+  return navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+}
 
 /** 每隔这么久报一次音量 */
 const LEVEL_INTERVAL_MS = 50;

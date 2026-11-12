@@ -20,16 +20,7 @@ import {
 import { ALREADY_RUNNING_EXIT_CODE, startControlServer } from "../control.mjs";
 import { createTranslator, LocalizedError, msg, problemOf, resolveLocale } from "../i18n/index.mjs";
 import { alsoLogTo, log } from "../log.mjs";
-import {
-  chipOf,
-  DEFAULT_TRANSCRIBER,
-  downloadSize,
-  MODELS,
-  makerOf,
-  measuredOn,
-  SOURCES,
-  tagsOn,
-} from "../models/catalog.mjs";
+import { chipOf, downloadSize, MODELS, makerOf, measuredOn, SOURCES, tagsOn } from "../models/catalog.mjs";
 import { createLocalModels, freeBytesAt } from "../models/library.mjs";
 import { presetsFor } from "../models/presets.mjs";
 import { CHAT_VENDORS, formatChatChoice } from "../server/chat/vendors.mjs";
@@ -282,12 +273,12 @@ async function main() {
         },
         onLocalModel: () => localModelChanged(),
         captureContext: (audioId) => captureContext(audioId),
-        // 影子转写：开着时用默认的本机模型（Qwen3-ASR），结果存在录音旁边（Recordings/<audio_id>.shadow.json）
-        // 服务比 currentSettings 先建起来（启动时就要决定装不装本机模型），所以这里直接读设置
-        shadow: () =>
-          resolveSettings({ file: PATHS.settingsFile, env: process.env }).shadowAsr.value === "on"
-            ? DEFAULT_TRANSCRIBER
-            : null,
+        // 影子转写：设置里填了转写服务的地址就交给它，结果存在录音旁边（Recordings/<audio_id>.shadow.json）。
+        // 每次现读，改了马上生效；服务比 currentSettings 先建起来，所以这里直接读设置
+        shadow: () => {
+          const value = resolveSettings({ file: PATHS.settingsFile, env: process.env }).shadowAsr.value;
+          return value === "off" ? null : value;
+        },
         onShadow: ({ audioId, ...record }) => {
           try {
             mkdirSync(PATHS.recordingsDir, { recursive: true });
@@ -847,7 +838,20 @@ async function main() {
     });
   }
 
-  handle("config:get", () => ({ serverUrl, hotkey, barControls, barHint: currentBarHint() }));
+  handle("config:get", () => ({
+    serverUrl,
+    hotkey,
+    barControls,
+    barHint: currentBarHint(),
+    micDevice: currentSettings().micDevice.value,
+  }));
+  // 设置页选麦克风：存下来，下一次开口时悬浮条现读
+  handle("setup:set-mic-device", (_event, deviceId) => {
+    saveSetting(PATHS.settingsFile, "micDevice", String(deviceId ?? ""));
+    log.info("mic_device_changed", { system_default: !deviceId });
+    const variable = overridingEnv("micDevice", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
   // 条由谁画：页面加载完自己来问一次。小帮手常常比页面先起来，那时发的 bar:native 页面还没在听，会丢
   handle("bar:native-get", () => helperDrawsBar);
   handle("dictation:deliver", async (_event, payload) => {
@@ -904,6 +908,7 @@ async function main() {
       hotkey: { value: hotkey, choices: HOTKEY_IDS },
       theme: { value: theme.id, choices: THEMES.map(({ id }) => id) },
       barHint: currentBarHint(),
+      micDevice: currentSettings().micDevice.value,
       contextOptions: Object.fromEntries(
         Object.entries(CONTEXT_OPTIONS).map(([name, choices]) => [
           name,

@@ -527,34 +527,43 @@ test("检查时装不上：照实抛出来，正在用的照旧", async (t) => {
   assert.equal(service.localModel.state, "ready");
 });
 
-test("影子转写：原生链路照常回成品，后台再用本机模型转一遍交给 onShadow；不开时不装本机模型", async (t) => {
-  const { control, startLocal } = fakeLocal();
+test("影子转写：原生链路照常回成品，后台再把录音交给转写服务转一遍，交给 onShadow；不开时不发", async (t) => {
   const shadows = [];
+  const requests = [];
   const service = await startService({
     log: quietLog,
     route: GEMINI,
-    models: fakeModels(),
-    startLocal,
-    decode: async () => new Float32Array(5),
-    shadow: () => "qwen3-asr-0.6b-q8",
+    shadow: () => "http://asr.test/v1/",
     onShadow: (record) => shadows.push(record),
+    toWav: async () => Buffer.from("wav"),
+    fetch: async (url, init) => {
+      requests.push({ url, language: init.body.get("language") });
+      return new Response(JSON.stringify({ text: "逐字稿" }), { status: 200 });
+    },
     createRefiner: () => fakeRefiner("Gemini 的成品"),
   });
   t.after(() => service.close());
-  assert.deepEqual(control.started, ["qwen3-asr-0.6b-q8"]);
-  control.finish();
   await service.useKey("key-1");
-  await tick();
   const reply = await dictateOnce(service.url);
   assert.equal(reply.V.refined_text, "Gemini 的成品");
-  for (let i = 0; i < 5 && shadows.length === 0; i++) await tick();
+  for (let i = 0; i < 20 && shadows.length === 0; i++) await tick();
+  assert.deepEqual(requests, [{ url: "http://asr.test/v1/audio/transcriptions", language: "zh" }]);
   assert.equal(shadows.length, 1);
   assert.equal(shadows[0].refined, "Gemini 的成品");
-  assert.equal(shadows[0].transcript, "转写了 5");
-  assert.equal(shadows[0].model, "qwen3-asr-0.6b-q8");
+  assert.equal(shadows[0].transcript, "逐字稿");
 
-  const off = fakeLocal();
-  const plain = await startService({ log: quietLog, route: GEMINI, models: fakeModels(), startLocal: off.startLocal });
+  let called = false;
+  const plain = await startService({
+    log: quietLog,
+    route: GEMINI,
+    fetch: async () => {
+      called = true;
+    },
+    createRefiner: () => fakeRefiner("文字"),
+  });
   t.after(() => plain.close());
-  assert.deepEqual(off.control.started, []);
+  await plain.useKey("key-1");
+  await dictateOnce(plain.url);
+  await tick();
+  assert.equal(called, false);
 });

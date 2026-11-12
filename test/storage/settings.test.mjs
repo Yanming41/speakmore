@@ -46,6 +46,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     customUrl: { value: "", source: "default" },
     modelSource: { value: "cn", source: "default" },
     acceleration: { value: "auto", source: "default" },
+    micDevice: { value: "", source: "default" },
     barHint: { value: "on", source: "default" },
     context: { value: "on", source: "default" },
     learn: { value: "on", source: "default" },

@@ -76,7 +76,9 @@ function start() {
   session = current;
   (async () => {
     await voice.begin(current.audioId);
+    const { micDevice } = await window.speakmore.config();
     const recording = await startRecording({
+      deviceId: micDevice,
       onChunk: (chunk) => voice.sendChunk(chunk),
       onLevel: ui.level,
       onError: (error) => dispatch({ type: "FAILED", message: describe(error) }),

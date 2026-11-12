@@ -101,6 +101,7 @@ export default {
         "Where on-device models download from: cn is SpeakMore's mirror in China, original is Hugging Face. If the chosen one stalls, the other is tried",
       acceleration:
         "Whether on-device models use the GPU: auto uses it when there is one and falls back to the CPU if it fails; cpu uses only the CPU (for GPU driver trouble, or to leave the GPU to other programs)",
+      micDevice: "Which microphone to record with: a device id, empty follows the system default",
       barHint: "Whether the hint line above the voice bar (press … to finish · esc to cancel) shows: on or off",
       context:
         "Whether to read the current app, window and text field when you start speaking, so the model gets names right: on or off (macOS only; password fields and blocked apps are skipped)",
@@ -113,7 +114,7 @@ export default {
       dictionaryHint:
         "Whether your dictionary goes to the model as reference: on or off (it still keeps words either way)",
       shadowAsr:
-        "Shadow transcription: when on, after the native route finishes, an on-device model also transcribes the recording word for word and both results are saved next to it for comparison, never shown (download the on-device model first; takes effect after restart)",
+        "Shadow transcription: off, or the address of a transcription service (up to /v1, e.g. http://100.127.0.92:8790/v1). After the native route finishes, the recording is also transcribed there word for word and both results are saved next to it for comparison, never shown",
       theme: "Which theme the windows use",
       language: "Interface language; system follows your Mac",
     },
@@ -166,6 +167,7 @@ export default {
     auto: "Automatic (GPU if available)",
     cpu: "CPU only",
   },
+  micDevices: { system: "System default", missing: "(selected microphone not connected)" },
   barHints: {
     on: "Shown",
     off: "Hidden",
@@ -187,7 +189,7 @@ export default {
     off: "Off",
   },
   shadowAsrs: {
-    on: "On",
+    on: "Sent to a transcription service",
     off: "Off",
   },
   learnEdits: {
@@ -655,6 +657,9 @@ export default {
     language: "Language",
     modelSource: "Model download source",
     acceleration: "On-device model acceleration",
+    micDevice: "Microphone",
+    micListFailed: "Could not list microphones: {reason}",
+    micDeviceFailed: "Microphone not changed: {reason}",
     barHint: "Hints above the voice bar",
     context: "Screen context",
     learn: "Learn from edits",

@@ -96,6 +96,7 @@ export default {
         "本机模型从哪下载：cn 是 SpeakMore 的国内源，original 是 Hugging Face 原始地址。选的那个下不动会自动换另一个",
       acceleration:
         "本机模型用不用显卡：auto 有显卡就用，出问题自动退回 CPU；cpu 只用 CPU（显卡驱动有问题、或者想把显卡让给别的程序时）",
+      micDevice: "录音用哪支麦克风：填设备 id，留空跟随系统默认",
       barHint: "悬浮条上方那行操作提示（再按一下 … 完成 · esc 取消）显示不显示：on 显示，off 不显示",
       context:
         "开口时读一次当前应用、窗口和输入框里的文字，交给模型认词：on 读，off 不读（只有 macOS 读得到；密码框和黑名单应用不读）",
@@ -105,7 +106,7 @@ export default {
       recentCount: "前几次听写的成品（10 分钟内）带几条给模型参考：0 到 3。带了容易把上一句的内容写进这一句",
       dictionaryHint: "个人词典交不交给模型参考：on 交，off 不交（词典照样记）",
       shadowAsr:
-        "影子转写：on 时原生链路整理完后，后台再用本机模型逐字转一遍，两个结果存在录音旁边对比，不显示（要先下载本机模型，改了重启生效）",
+        "影子转写：off，或者一个转写服务的地址（到 /v1 为止，比如 http://100.127.0.92:8790/v1）。原生链路整理完后把录音交给它逐字转一遍，两个结果存在录音旁边对比，不显示",
       theme: "界面用哪套主题",
       language: "界面用哪种语言；system 是跟随系统",
     },
@@ -157,6 +158,7 @@ export default {
     auto: "自动（有显卡就用）",
     cpu: "只用 CPU",
   },
+  micDevices: { system: "系统默认", missing: "（选定的麦克风未连接）" },
   barHints: {
     on: "显示",
     off: "不显示",
@@ -178,7 +180,7 @@ export default {
     off: "不交",
   },
   shadowAsrs: {
-    on: "开",
+    on: "交给转写服务",
     off: "关",
   },
   learnEdits: {
@@ -645,6 +647,9 @@ export default {
     language: "语言",
     modelSource: "本地模型下载源",
     acceleration: "本机模型加速",
+    micDevice: "麦克风",
+    micListFailed: "麦克风列表读取失败：{reason}",
+    micDeviceFailed: "麦克风未能更改：{reason}",
     barHint: "悬浮条操作提示",
     context: "屏幕上下文",
     learn: "从修改中学词",

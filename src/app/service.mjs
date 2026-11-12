@@ -5,8 +5,9 @@
 // 下载不归这里：下不下由用户点（models/library.mjs），没下载的就停在 missing，说清楚去哪下。
 import { LocalizedError, msg, problemOf } from "../i18n/index.mjs";
 import { findModel } from "../models/catalog.mjs";
+import { postAudio } from "../server/asr/cloud/multipart.mjs";
 import { startTranscriber } from "../server/asr/start.mjs";
-import { toSpeech } from "../server/audio/transcode.mjs";
+import { toWav } from "../server/audio/transcode.mjs";
 import { createModeRefiner, describeRoute, keyVendorOf, usesLocalModel } from "../server/modes.mjs";
 import { startServer, WS_PATH } from "../server/server.mjs";
 
@@ -26,14 +27,16 @@ import { startServer, WS_PATH } from "../server/server.mjs";
  * @param {(audioId: string) => Promise<object | null>} [options.captureContext] 开口时读一次屏幕上下文（server/server.mjs）
  * @param {() => object[]} [options.dictionary] 个人词典，整理时现读（server/server.mjs）
  * @param {() => string[]} [options.recent] 前几次听写的成品，整理时现读（app/recent-dictations.mjs）
- * @param {() => string | null} [options.shadow] 影子转写用哪个本机模型（设置里的 shadowAsr），不开是 null。
- *   原生链路整理完以后，后台再用这个模型把同一段录音逐字转一遍，交给 onShadow 存下来，不显示、不影响上屏。
- *   用来量 Gemini 被上下文带偏的情况有多常见
+ * @param {() => string | null} [options.shadow] 影子转写交给哪个转写服务（设置里的 shadowAsr），不开是 null。
+ *   原生链路整理完以后，后台把同一段录音交给它逐字转一遍（OpenAI 那种 /v1/audio/transcriptions，
+ *   比如 Windows 上跑 Whisper large-v3 的 asr_remote），交给 onShadow 存下来，不显示、不影响上屏。
+ *   用来量 Gemini 被上下文带偏的情况有多常见。不在本机转：Mac 上不多装模型、不多占算力
  * @param {(record: object) => void} [options.onShadow] 一次影子转写的结果
  * @param {"auto" | "cpu"} [options.acceleration] 本地模型用不用显卡（设置里的 acceleration），换了调 setAcceleration
  * @param {typeof createModeRefiner} [options.createRefiner] 测试时换成假的
  * @param {typeof startTranscriber} [options.startLocal] 测试时换成假的
- * @param {typeof toSpeech} [options.decode] 影子转写解录音用，测试时换成假的
+ * @param {typeof toWav} [options.toWav] 影子转写把录音转成 wav，测试时换成假的
+ * @param {typeof fetch} [options.fetch] 影子转写发请求用，测试时换成假的
  */
 export async function startService({
   log,
@@ -50,7 +53,8 @@ export async function startService({
   acceleration: initialAcceleration = "auto",
   createRefiner = createModeRefiner,
   startLocal = startTranscriber,
-  decode = toSpeech,
+  toWav: encodeShadowWav = toWav,
+  fetch = globalThis.fetch,
 }) {
   /** 正在走的路线。换一条当场换上（setRoute），要的 key 之后由 key 管理装上（useKey） */
   let route = initialRoute;
@@ -85,8 +89,8 @@ export async function startService({
 
   /** 让本地模型跟着路线走：要的是别的模型就换，不走本地转写就卸掉；没下载的停在 missing；上次没装上的再装一次 */
   function followRoute() {
-    // 第一跳交给云端时没有本地模型要装；原生链路开着影子转写时装影子用的那个
-    const wanted = usesLocalModel(route) ? route.transcriber : route.mode === "native" ? shadow() : null;
+    // 第一跳交给云端时没有本地模型要装
+    const wanted = usesLocalModel(route) ? route.transcriber : null;
     if (wanted && !models.isInstalled(wanted)) {
       releaseLocal();
       if (local.state !== "missing" || local.model !== wanted) setLocal({ state: "missing", model: wanted });
@@ -152,33 +156,37 @@ export async function startService({
   };
 
   /**
-   * 影子转写：原生链路的成品出来以后，后台用本机模型把同一段录音逐字转一遍。不等它、出错也只记日志
+   * 影子转写：原生链路的成品出来以后，后台把同一段录音交给转写服务逐字转一遍。不等它、出错也只记日志
+   * @param {string} url 转写服务的地址（到 /v1 为止）
    * @param {Buffer} audio
    * @param {{ mimeType: string, audioId?: string }} options
    * @param {string} refined 原生链路的成品
    */
-  async function runShadow(audio, { mimeType, audioId }, refined) {
-    const local = loading?.transcriber;
-    if (!local) {
-      log.info("shadow_skipped", { audio_id: audioId, why: loading ? "model_loading" : "model_missing" });
-      return;
-    }
+  async function runShadow(url, audio, { mimeType, audioId }, refined) {
     const startedAt = performance.now();
     try {
-      const samples = await decode(audio, mimeType);
-      const { text } = await local.transcribe(samples, { audioId });
+      const wav = await encodeShadowWav(audio, mimeType);
+      // asr_remote 不写语言时，中英混说常被认成法语，所以写死中文
+      const payload = await postAudio(`${url.replace(/\/+$/, "")}/audio/transcriptions`, {
+        name: "影子转写服务",
+        apiKey: "none",
+        wav,
+        fields: { language: "zh" },
+        fetch,
+        signal: AbortSignal.timeout(60_000),
+      });
+      const transcript = String(payload?.text ?? "");
       const ms = Math.round(performance.now() - startedAt);
       // 日志只记长度和耗时，字存在录音旁边（onShadow）
       log.info("shadow_transcribed", {
         audio_id: audioId,
-        model: loading?.model,
-        chars: text.length,
+        chars: transcript.length,
         refined_chars: refined.length,
         ms,
       });
-      onShadow({ audioId, model: loading?.model, refiner: describeRoute(route), refined, transcript: text, ms });
+      onShadow({ audioId, transcriber: url, refiner: describeRoute(route), refined, transcript, ms });
     } catch (error) {
-      log.warn("shadow_failed", { audio_id: audioId, error: String(error?.message ?? error) });
+      log.warn("shadow_failed", { audio_id: audioId, url, error: String(error?.message ?? error) });
     }
   }
 
@@ -197,7 +205,8 @@ export async function startService({
       async refine(audio, options) {
         if (!refiner) throw noKey();
         const refined = await refiner.refine(audio, options);
-        if (route.mode === "native" && shadow() && typeof refined === "string") runShadow(audio, options, refined);
+        const shadowUrl = route.mode === "native" ? shadow() : null;
+        if (shadowUrl && typeof refined === "string") runShadow(shadowUrl, audio, options, refined);
         return refined;
       },
       /** 开口时先做的准备（Gemini 建提示词缓存）。还没有 key 时没什么可准备的 */

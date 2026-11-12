@@ -75,6 +75,7 @@ export function createSettings({ refresh }) {
       ),
     );
     $("bar-hint").checked = setup.barHint === "on";
+    renderMicrophones(setup.micDevice);
     $("open-at-login").checked = setup.openAtLogin.enabled;
     $("open-at-login-row").hidden = !setup.openAtLogin.supported;
   }
@@ -141,6 +142,35 @@ export function createSettings({ refresh }) {
       showNote("acceleration-note", result.note ?? null);
     } catch (error) {
       showNote("general-problem", t("preferences.accelerationFailed", { reason: describeError(error) }), "problem");
+    }
+    await refresh();
+  });
+
+  /** 列出能用的麦克风。设备名要先拿到一次麦克风授权才会显示，所以先开一下马上关 */
+  async function renderMicrophones(selected) {
+    let devices = [];
+    try {
+      const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+      for (const track of probe.getTracks()) track.stop();
+      devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (d) => d.kind === "audioinput" && d.deviceId !== "default" && d.deviceId !== "communications",
+      );
+    } catch (error) {
+      showNote("mic-device-note", t("preferences.micListFailed", { reason: describeError(error) }), "problem");
+    }
+    const entries = [["", t("micDevices.system")], ...devices.map((d) => [d.deviceId, d.label || d.deviceId])];
+    // 选过的那支现在没接上：仍然列出来，免得下拉框悄悄显示成"系统默认"
+    if (selected && !entries.some(([id]) => id === selected)) entries.push([selected, t("micDevices.missing")]);
+    $("mic-device").replaceChildren(...options(entries, selected));
+  }
+
+  $("mic-device").addEventListener("change", async (event) => {
+    showNote("mic-device-note", null);
+    try {
+      const result = await window.speakmore.setMicDevice(event.target.value);
+      showNote("mic-device-note", result.note ?? null);
+    } catch (error) {
+      showNote("general-problem", t("preferences.micDeviceFailed", { reason: describeError(error) }), "problem");
     }
     await refresh();
   });

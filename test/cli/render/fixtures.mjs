@@ -43,6 +43,7 @@ export const settings = {
   customUrl: { value: "", source: "default" },
   modelSource: { value: "cn", source: "default" },
   acceleration: { value: "auto", source: "default" },
+  micDevice: { value: "", source: "default" },
   barHint: { value: "on", source: "default" },
   context: { value: "on", source: "default" },
   learn: { value: "on", source: "default" },

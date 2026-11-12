@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld("speakmore", {
   recheckPermissions: () => ipcRenderer.invoke("setup:recheck"),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("setup:set-open-at-login", enabled),
   setHotkey: (hotkey) => ipcRenderer.invoke("setup:set-hotkey", hotkey),
+  setMicDevice: (deviceId) => ipcRenderer.invoke("setup:set-mic-device", deviceId),
   setBarHint: (value) => ipcRenderer.invoke("setup:set-bar-hint", value),
   // 模型页的"上下文"：name 是 screenText / recentCount / dictionaryHint
   setContextOption: (name, value) => ipcRenderer.invoke("setup:set-context-option", name, value),

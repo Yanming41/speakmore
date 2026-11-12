@@ -61,8 +61,6 @@ export const LEARN_EDITS = Object.freeze(["on", "off"]);
 export const SCREEN_TEXT_LIMITS = Object.freeze(["0", "1000", "3000", "10000"]);
 /** 前几次听写的成品带几条（app/recent-dictations.mjs）。带上以后幻觉明显变多，默认不带 */
 export const RECENT_COUNTS = Object.freeze(["0", "1", "2", "3"]);
-/** 影子转写开不开：原生链路整理完后，后台用本机模型再逐字转一遍，存下来对比（不显示） */
-export const SHADOW_ASR = Object.freeze(["off", "on"]);
 /** 个人词典交不交给模型整理时参考 */
 export const DICTIONARY_HINTS = Object.freeze(["on", "off"]);
 const THINKING_LEVELS = findProvider("gemini").thinkingLevels;
@@ -198,6 +196,13 @@ export const SETTINGS = {
     },
     label: (value) => msg(`accelerations.${value}`),
   },
+  micDevice: {
+    // 录音用哪支麦克风：存浏览器给的 deviceId，空字符串 = 跟随系统默认。设备列表只有界面进程查得到，所以这里不列 choices
+    env: "SPEAKMORE_MIC_DEVICE",
+    default: "",
+    parse: (value) => value.trim(),
+    label: (value) => value || msg("micDevices.system"),
+  },
   barHint: {
     env: "SPEAKMORE_BAR_HINT",
     default: "on",
@@ -269,15 +274,16 @@ export const SETTINGS = {
     label: (value) => msg(`dictionaryHints.${value}`),
   },
   shadowAsr: {
+    // 影子转写：off，或者一个转写服务的地址（到 /v1 为止，OpenAI 那种 /audio/transcriptions）。
+    // 原生链路整理完后把同一段录音交给它逐字转一遍，存下来和成品对比，不显示（app/service.mjs）
     env: "SPEAKMORE_SHADOW_ASR",
     default: "off",
-    choices: SHADOW_ASR,
     parse(value) {
-      const id = value.trim().toLowerCase();
-      if (!SHADOW_ASR.includes(id)) throw oneOf(SHADOW_ASR);
-      return id;
+      const text = value.trim();
+      if (text.toLowerCase() === "off") return "off";
+      return normalizeBaseUrl(text);
     },
-    label: (value) => msg(`shadowAsrs.${value}`),
+    label: (value) => (value === "off" ? msg("shadowAsrs.off") : msg("shadowAsrs.on")),
   },
   theme: {
     env: "SPEAKMORE_THEME",
