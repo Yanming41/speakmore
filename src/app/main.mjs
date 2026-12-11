@@ -978,9 +978,9 @@ async function main() {
     const contextPromise = captureContext(audioId).catch(() => null);
     const earlyContext = await Promise.race([
       contextPromise,
-      new Promise((resolve) => setTimeout(() => resolve(null), 350)),
+      new Promise((resolve) => setTimeout(() => resolve(null), 200)),
     ]);
-    const anchorCtx = service?.buildAnchorContext?.(earlyContext, dict) ?? "";
+    const anchorCtx = service?.buildAnchorContext?.({ context: earlyContext, dictionary: dict, recent }) ?? "";
     const session = createStream3080Session({
       baseUrl: anchorUrl,
       engine: mode,

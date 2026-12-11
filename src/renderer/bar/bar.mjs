@@ -107,6 +107,7 @@ function start() {
     current.recording = recording;
     maxDurationTimer = setTimeout(() => dispatch({ type: "MAX_DURATION" }), MAX_DURATION_MS);
     dispatch({ type: "MIC_READY" });
+    if (current.streaming) ui.setLivePreview("⚡ 3080 流式中…", 0);
   })().catch((error) => {
     console.error("开始录音失败", error);
     if (!current.cancelled) dispatch({ type: "FAILED", message: describeStartError(error) });

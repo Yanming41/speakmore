@@ -46,6 +46,7 @@ const modePicker = createModePicker({
     navigate("models");
     models.show({ tab, platform });
   },
+  openStreaming: () => navigate("streaming"),
 });
 
 /** 最近一次拿到的状态：横幅、设置对话框都按它画 */

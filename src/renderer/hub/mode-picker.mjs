@@ -16,13 +16,21 @@ const ICONS = { native: "i-sparkles", local: "i-wand-sparkles", private: "i-shie
 /** 去模型页配置某种方式时先看哪一类：它的第一跳 */
 const FIRST_TAB = { native: "native", local: "transcribe", private: "transcribe" };
 
+const STREAM_PRESET_IDS = ["3080_gemini", "3080_local", "cloud_gemini"];
+const STREAM_PRESET_MATCHERS = {
+  "3080_gemini": (o) => o.streamMode?.value === "hybrid_2pass" && o.s2wBackend?.value === "gemini",
+  "3080_local": (o) => o.streamMode?.value === "hybrid_2pass" && o.s2wBackend?.value === "local_3080",
+  cloud_gemini: (o) => o.streamMode?.value === "gemini_direct",
+};
+
 /**
  * @param {object} options
  * @param {() => Promise<object>} options.refresh 重读状态，整个窗口跟着更新
  * @param {(target: { tab: string, platform?: string }) => void} options.configure
  *   去模型页的某一类；是密钥表时可以顺带展开某个平台的表单
+ * @param {() => void} [options.openStreaming] 跳转到侧栏「流式识别」详细设置页
  */
-export function createModePicker({ refresh, configure }) {
+export function createModePicker({ refresh, configure, openStreaming }) {
   /** 最近一次拿到的状态 */
   let setup = null;
   /** 正在切过去的那一种；没在切是 null */
@@ -148,19 +156,79 @@ export function createModePicker({ refresh, configure }) {
     );
   }
 
+  function activeStreamLabel() {
+    const opts = setup?.contextOptions ?? {};
+    const sm = opts.streamMode?.value ?? "off";
+    const s2w = opts.s2wBackend?.value ?? "gemini";
+    if (sm === "hybrid_2pass") {
+      return t(`home.mode.streamBadge.${s2w === "local_3080" ? "3080_local" : "3080_gemini"}`);
+    }
+    if (["qwen3_bhpr", "chunked_vad", "paraformer", "gemini_direct"].includes(sm)) {
+      return t(`home.mode.streamBadge.${sm}`);
+    }
+    return null;
+  }
+
+  function streamPresetOption(presetId) {
+    const opts = setup?.contextOptions ?? {};
+    const live = Boolean(STREAM_PRESET_MATCHERS[presetId]?.(opts));
+    return h(
+      "div",
+      { class: "picker-item" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "picker-option",
+          role: "radio",
+          "aria-checked": String(live),
+          onclick: async () => {
+            try {
+              await window.speakmore.applyStreamPreset(presetId);
+              panel.hidePopover();
+              await refresh();
+              toast(t("plaza.context.presetApplied", { name: t(`streaming.presets.${presetId}.title`) }));
+            } catch (error) {
+              toast(describeError(error));
+            }
+          },
+        },
+        h("span", { class: "picker-glyph" }, svg(presetId === "cloud_gemini" ? "i-cloud" : "i-zap")),
+        h(
+          "span",
+          { class: "picker-option-body" },
+          h(
+            "span",
+            { class: "picker-option-title" },
+            h("span", { class: "picker-option-name", text: t(`streaming.presets.${presetId}.title`) }),
+            live && h("span", { class: "tag", "data-tone": "accent", text: t("plaza.inUse") }),
+          ),
+          h("span", { class: "picker-option-desc", text: t(`streaming.presets.${presetId}.desc`) }),
+        ),
+        h("span", { class: "radio-mark" }, svg("i-check")),
+      ),
+    );
+  }
+
   function draw() {
     if (!setup?.plaza?.ways) return;
     const mode = current();
+    const streamLabel = activeStreamLabel();
+    const displayLabel = streamLabel ?? modeName(mode);
+    const displayIcon = streamLabel ? "i-zap" : ICONS[mode];
     trigger.replaceChildren(
-      h("span", { class: "picker-glyph" }, svg(ICONS[mode])),
+      h("span", { class: "picker-glyph" }, svg(displayIcon)),
       h("span", { class: "picker-trigger-label", text: t("home.mode.label") }),
-      h("span", { class: "picker-trigger-value", text: modeName(mode) }),
+      h("span", { class: "picker-trigger-value", text: displayLabel }),
       svg("i-chevron", "icon chevron"),
     );
-    trigger.setAttribute("aria-label", `${t("home.mode.label")} · ${modeName(mode)}`);
-    $("mode-options").replaceChildren(...MODES.map(option));
+    trigger.setAttribute("aria-label", `${t("home.mode.label")} · ${displayLabel}`);
+    $("mode-options").replaceChildren(...STREAM_PRESET_IDS.map(streamPresetOption), ...MODES.map(option));
     $("mode-locked").hidden = setup.switchable;
-    $("mode-configure").replaceChildren(svg("i-sliders"), t("home.mode.configure", { mode: modeName(mode) }));
+    $("mode-configure").replaceChildren(
+      svg("i-zap"),
+      openStreaming ? t("home.mode.openStreaming") : t("home.mode.configure", { mode: modeName(mode) }),
+    );
   }
 
   async function pick(mode) {
@@ -201,7 +269,14 @@ export function createModePicker({ refresh, configure }) {
       draw();
     }
   });
-  $("mode-configure").addEventListener("click", () => go({ tab: FIRST_TAB[current()] }));
+  $("mode-configure").addEventListener("click", () => {
+    if (openStreaming) {
+      panel.hidePopover();
+      openStreaming();
+    } else {
+      go({ tab: FIRST_TAB[current()] });
+    }
+  });
 
   return {
     /** @param {object} next getSetup 给的整份状态 */

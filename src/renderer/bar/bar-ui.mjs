@@ -103,7 +103,7 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
   function drawHint() {
     const parts =
       view === View.RECORDING && livePreview
-        ? [livePreview]
+        ? [native ? { key: livePreview } : livePreview]
         : hintFor(view, { keycap, cancellable: controls, shown: hintShown }, t);
     hint.replaceChildren(
       ...parts.map((part) =>
@@ -227,12 +227,12 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
       drawHint();
     },
 
-    /** 3080 流式识别的实时预览文字，录音时显示在悬浮条提示行（兼容 macOS 原生胶囊） */
+    /** 3080 流式识别的实时预览文字，录音时显示在悬浮条提示行（兼容 macOS 原生胶囊高对比显示） */
     setLivePreview(text, revisionsCount = 0) {
       const clean = String(text ?? "").trim();
       let formatted = "";
       if (clean) {
-        const clipped = clean.length > 26 ? `…${clean.slice(-26)}` : clean;
+        const clipped = clean.length > 20 ? `…${clean.slice(-20)}` : clean;
         formatted = revisionsCount > 0 ? `↻${revisionsCount} ${clipped}` : clipped;
       }
       if (formatted === livePreview) return;

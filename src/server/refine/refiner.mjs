@@ -188,7 +188,11 @@ export function createRefiner({
     async polishDraftText(draft, { clean = false, audioId = null, signal, context = null, dictionary = null, recent = null } = {}) {
       const cleanDraft = String(draft ?? "").trim();
       if (!cleanDraft || !client.ask) return { text: cleanDraft, applied: [], rejected: 0 };
-      const hints = formatHints({ context, dictionary, recent });
+      const compactContext =
+        context && typeof context.screen_text === "string" && context.screen_text.length > 1500
+          ? { ...context, screen_text: context.screen_text.slice(-1500) }
+          : context;
+      const hints = formatHints({ context: compactContext, dictionary, recent });
       const promptText = [hints, anchorRequest(cleanDraft, { textOnly: true, clean })].filter(Boolean).join("\n\n");
       try {
         const reply = await metered("dictation", audioId, () =>

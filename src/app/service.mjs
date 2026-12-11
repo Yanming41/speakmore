@@ -221,7 +221,7 @@ export async function startService({
     return anchorTranscriber;
   }
 
-  function buildAnchorContext({ context, dictionary, recent }) {
+  function buildAnchorContext({ context, dictionary, recent } = {}) {
     const parts = [];
     const terms = (dictionary ?? [])
       .map((entry) => entry?.term)
