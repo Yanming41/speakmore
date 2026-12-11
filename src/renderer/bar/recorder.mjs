@@ -23,12 +23,11 @@ function downsampleToInt16(float32, inRate, outRate) {
   const newLen = Math.max(1, Math.floor(float32.length / ratio));
   const out = new Int16Array(newLen);
   for (let i = 0; i < newLen; i++) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const a = float32[idx] ?? 0;
-    const b = float32[Math.min(idx + 1, float32.length - 1)] ?? a;
-    const s = Math.max(-1, Math.min(1, a + (b - a) * frac));
+    const start = Math.floor(i * ratio);
+    const end = Math.min(float32.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += float32[j];
+    const s = Math.max(-1, Math.min(1, sum / (end - start)));
     out[i] = s < 0 ? s * 32768 : s * 32767;
   }
   return out;

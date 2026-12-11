@@ -1039,13 +1039,7 @@ async function main() {
       revisions: res.revisionsCount,
       steps: res.stepsCount,
     });
-    service?.recordAnchorCall?.({
-      audioId,
-      mode: entry.mode,
-      draft: res.draftText,
-      ms: res.totalFinishMs,
-      source: "remote_stream",
-    });
+    service?.recordAnchorCall?.(audioId, `remote_stream:${entry.mode}`, res.totalFinishMs);
     let finalText = res.draftText;
     if (entry.s2wBackend === "local_3080") {
       finalText = res.refinedText || res.draftText;
