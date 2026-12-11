@@ -75,7 +75,8 @@ export function createSettings({ refresh }) {
       ),
     );
     $("bar-hint").checked = setup.barHint === "on";
-    renderMicrophones(setup.micDevice);
+    lastMicDevice = setup.micDevice;
+    if (dialog.open) renderMicrophones(setup.micDevice);
     $("open-at-login").checked = setup.openAtLogin.enabled;
     $("open-at-login-row").hidden = !setup.openAtLogin.supported;
   }
@@ -146,15 +147,30 @@ export function createSettings({ refresh }) {
     await refresh();
   });
 
-  /** 列出能用的麦克风。设备名要先拿到一次麦克风授权才会显示，所以先开一下马上关 */
+  let lastMicDevice = "";
+  /** 列出能用的麦克风。先直接 enumerateDevices（不动硬件、不把蓝牙耳机拉进 HFP 通话掉降噪）；仅在没有任何设备名且设置框已打开时才兜底探一次 */
   async function renderMicrophones(selected) {
     let devices = [];
     try {
-      const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
-      for (const track of probe.getTracks()) track.stop();
-      devices = (await navigator.mediaDevices.enumerateDevices()).filter(
-        (d) => d.kind === "audioinput" && d.deviceId !== "default" && d.deviceId !== "communications",
-      );
+      const listAudio = async () =>
+        (await navigator.mediaDevices.enumerateDevices()).filter(
+          (d) => d.kind === "audioinput" && d.deviceId !== "default" && d.deviceId !== "communications",
+        );
+      devices = await listAudio();
+      const missingLabels = devices.length === 0 || devices.every((d) => !d.label);
+      if (missingLabels && dialog.open) {
+        const audio = selected ? { deviceId: { exact: selected } } : true;
+        try {
+          const probe = await navigator.mediaDevices.getUserMedia({ audio });
+          for (const track of probe.getTracks()) track.stop();
+        } catch {
+          if (selected) {
+            const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+            for (const track of probe.getTracks()) track.stop();
+          }
+        }
+        devices = await listAudio();
+      }
     } catch (error) {
       showNote("mic-device-note", t("preferences.micListFailed", { reason: describeError(error) }), "problem");
     }
@@ -224,7 +240,10 @@ export function createSettings({ refresh }) {
   // ---------- 对话框本身 ----------
 
   for (const item of dialog.querySelectorAll(".menu-item")) {
-    item.addEventListener("click", () => showPane(item.dataset.pane));
+    item.addEventListener("click", () => {
+      showPane(item.dataset.pane);
+      if (item.dataset.pane === "general") renderMicrophones(lastMicDevice);
+    });
   }
   $("settings-close").addEventListener("click", () => dialog.close());
   // 点对话框外面的那层暗底也关掉
@@ -244,6 +263,7 @@ export function createSettings({ refresh }) {
     open(pane = "general") {
       showPane(pane);
       if (!dialog.open) dialog.showModal();
+      if (pane === "general") renderMicrophones(lastMicDevice);
     },
 
     render(setup) {
