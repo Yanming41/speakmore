@@ -1,0 +1,539 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/speakmore_scroll_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F3F6FA">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <!-- Header -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="SpeakMore 语音设置"
+            android:textColor="#1C3554"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/speakmore_active_summary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="#556982"
+            android:textSize="13sp" />
+
+        <!-- Card 0: Status & Quick Actions -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/speakmore_card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/speakmore_setup_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="3dp"
+                android:textColor="#243850"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/speakmore_grant_mic"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="麦克风权限"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/speakmore_ping_3080"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="测 3080 连通"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/speakmore_sync_now"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="立即同步"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Card 1: One-Tap Scenario Presets -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/speakmore_card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="⚡ 一键场景切换（点一下立即生效）"
+                android:textColor="#1C3554"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="不需要记英文参数，按场景直接切，凭据和词典都会保留"
+                android:textColor="#6B7C93"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/speakmore_preset_3080_gemini"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="⭐ 3080 边说边出字 + Gemini 精修（推荐）"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/speakmore_preset_3080_local"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="🏠 全本地 3080 极速（零云端 · 免费）"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/speakmore_preset_cloud_gemini"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="☁️ 纯云端 Gemini（外出没连 3080 时用）"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Card 2: Recognition Engine RadioGroup -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/speakmore_card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🎙️ 语音识别引擎"
+                android:textColor="#1C3554"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/speakmore_stream_group"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp">
+
+                <RadioButton
+                    android:id="@+id/rb_stream_hybrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3080 混合双流（边说边改前文，最快最准）"
+                    android:textColor="#243850"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rb_stream_qwen"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3080 纯 Qwen3 流式（无双引擎跳变，画面更顺）"
+                    android:textColor="#243850"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rb_stream_vad"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3080 换气分片预转写（停顿整句出字）"
+                    android:textColor="#243850"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rb_stream_offline"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3080 离线整段（松手后统一识别）"
+                    android:textColor="#243850"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rb_stream_gemini"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="纯云端 Gemini 直传（不依赖家里 3080）"
+                    android:textColor="#243850"
+                    android:textSize="13sp" />
+            </RadioGroup>
+        </LinearLayout>
+
+        <!-- Card 3: Spoken-to-Written Rewriter RadioGroup -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/speakmore_card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="✨ 口语润色与纠错后端"
+                android:textColor="#1C3554"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/speakmore_s2w_group"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp">
+
+                <RadioButton
+                    android:id="@+id/rb_s2w_gemini"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="云端 Gemini 精修（中英夹杂与改错上限最高，推荐）"
+                    android:textColor="#243850"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rb_s2w_local"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3080 本地微调模型（免费极速，不走公网）"
+                    android:textColor="#243850"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rb_s2w_off"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="关闭润色，直接出识别底稿（松手几乎零等待）"
+                    android:textColor="#243850"
+                    android:textSize="13sp" />
+            </RadioGroup>
+        </LinearLayout>
+
+        <!-- Card 4: Behavior Toggles -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/speakmore_card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="⚙️ 交互与流式开关"
+                android:textColor="#1C3554"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/speakmore_hold_space"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="长按空格键直接按住说话（松开即上屏）"
+                android:textColor="#243850"
+                android:textSize="13sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/speakmore_live_composing"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="边说边上屏并动态回改前文"
+                android:textColor="#243850"
+                android:textSize="13sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/speakmore_live_s2w"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="说话中换气分段预润色（本地模式长句松手 ~0.5s）"
+                android:textColor="#243850"
+                android:textSize="13sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/speakmore_gemini_clean"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Gemini 顺便清理口癖语气词（关=只纠错字和英文）"
+                android:textColor="#243850"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Card 5: 14-Key Keyboard Quick Repair -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/speakmore_card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="⌨️ 14 键主题与中英切换修复"
+                android:textColor="#1C3554"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="支持 14 键直接打英文（drive/google 等）+ 修复「中/英」26 键切换、123 返回与方案冲突（免连电脑）"
+                android:textColor="#6B7C93"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/speakmore_fix_14key_theme"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="🔧 一键修复 14 键中英混输 / 26 键英文并部署"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Card 6: Collapsible Advanced Settings & Credentials -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/speakmore_card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <Button
+                android:id="@+id/speakmore_toggle_advanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="展开：云端凭据、3080 地址、同步口令与个人词典 ▾"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:id="@+id/speakmore_advanced_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="3080 远端 ASR 服务地址"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_asr_url"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="http://100.65.155.48:8797/v1"
+                    android:importantForAutofill="no"
+                    android:inputType="textUri" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="三端样本同步中心地址（Ubuntu 3080 Hub）"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_sync_url"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="http://100.65.155.48:8795"
+                    android:importantForAutofill="no"
+                    android:inputType="textUri" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="同步口令（加密存在本机；留空不改）"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_sync_token"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="粘贴同步 token；留空不改"
+                    android:importantForAutofill="no"
+                    android:inputType="textPassword" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Gemini API / Vertex Express key（留空不改，写 off 清空）"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_key"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="AIza... 或 vertex:AQ..."
+                    android:importantForAutofill="no"
+                    android:inputType="textPassword" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Vertex AI Service Account JSON（推荐）"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_vertex_sa_json"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="粘贴 SA JSON（写 off 清空）；留空不改"
+                    android:importantForAutofill="no"
+                    android:inputType="textMultiLine"
+                    android:minLines="2" />
+
+                <Button
+                    android:id="@+id/speakmore_import_sa_file"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="从手机文件导入 Service Account JSON" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Vertex AI 区域（默认 us）"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_vertex_location"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="us"
+                    android:importantForAutofill="no"
+                    android:inputType="text" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Gemini 主模型"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_model"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:importantForAutofill="no"
+                    android:inputType="text" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="备用模型（503 时自动降级，填 off 关闭）"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_fallback_model"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:importantForAutofill="no"
+                    android:inputType="text" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="底稿纠错模式（fix_text / fix / fix_clean / off）"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_anchor_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="fix_text"
+                    android:importantForAutofill="no"
+                    android:inputType="text" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="个人词典（一行一个词，常错写成 正确词=听成1,听成2）"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/speakmore_dictionary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="top"
+                    android:importantForAutofill="no"
+                    android:inputType="textMultiLine"
+                    android:minLines="4" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Save & Status Result -->
+        <Button
+            android:id="@+id/speakmore_save"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="保存设置并检查凭据"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/speakmore_save_result"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:paddingBottom="24dp"
+            android:textColor="#2D527C"
+            android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>

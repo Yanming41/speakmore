@@ -127,5 +127,37 @@ export function openDictionary(file, { now = () => new Date() } = {}) {
         .slice(0, PROMPT_WORDS)
         .map(({ term, heard }) => ({ term, heard: heard ?? [] }));
     },
+    /** 把远端合并后的词典并入本机（只增新词或补充听错列表，不删本地词） */
+    mergeSynced(remoteWords) {
+      if (!Array.isArray(remoteWords)) return { added: 0, updated: 0 };
+      const words = read();
+      let added = 0;
+      let updated = 0;
+      for (const entry of remoteWords) {
+        if (!entry || typeof entry.term !== "string") continue;
+        const term = entry.term.trim();
+        if (!term || term.length > TERM_MAX) continue;
+        const heard = Array.isArray(entry.heard) ? entry.heard.map((h) => String(h).trim()).filter(Boolean) : [];
+        const existing = words.find((w) => sameTerm(w.term, term));
+        if (existing) {
+          const before = existing.heard?.length ?? 0;
+          const merged = [...new Set([...(existing.heard ?? []), ...heard.filter((h) => !sameTerm(h, term))])];
+          if (merged.length > before) {
+            existing.heard = merged;
+            updated += 1;
+          }
+        } else {
+          words.push({
+            term,
+            heard: [...new Set(heard.filter((h) => !sameTerm(h, term)))],
+            source: typeof entry.source === "string" ? entry.source : "sync",
+            createdAt: typeof entry.createdAt === "string" ? entry.createdAt : now().toISOString(),
+          });
+          added += 1;
+        }
+      }
+      if (added > 0 || updated > 0) write(words);
+      return { added, updated };
+    },
   };
 }

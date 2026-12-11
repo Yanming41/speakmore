@@ -36,6 +36,11 @@ contextBridge.exposeInMainWorld("speakmore", {
   sendBarWave: (heights) => ipcRenderer.send("bar:wave", heights),
   deliver: (payload) => ipcRenderer.invoke("dictation:deliver", payload),
   reportFailure: (payload) => ipcRenderer.invoke("dictation:failed", payload),
+  // 3080 实时流式通道
+  streamStart: (audioId) => ipcRenderer.invoke("stream:start", audioId),
+  streamPcm: (audioId, pcmBuffer) => ipcRenderer.invoke("stream:pcm", audioId, pcmBuffer),
+  streamFinish: (audioId, tailPcm) => ipcRenderer.invoke("stream:finish", audioId, tailPcm),
+  streamCancel: (audioId) => ipcRenderer.invoke("stream:cancel", audioId),
 
   onHotkeyChanged: (callback) => ipcRenderer.on("bar:hotkey", (_event, hotkey) => callback(hotkey)),
   onBarHint: (callback) => ipcRenderer.on("bar:hint", (_event, value) => callback(value)),
@@ -86,8 +91,12 @@ contextBridge.exposeInMainWorld("speakmore", {
   setHotkey: (hotkey) => ipcRenderer.invoke("setup:set-hotkey", hotkey),
   setMicDevice: (deviceId) => ipcRenderer.invoke("setup:set-mic-device", deviceId),
   setBarHint: (value) => ipcRenderer.invoke("setup:set-bar-hint", value),
-  // 模型页的"上下文"：name 是 screenText / recentCount / dictionaryHint
+  // 模型页的"上下文与流式引擎"：含 streamMode / s2wBackend / liveS2w / geminiClean 等
   setContextOption: (name, value) => ipcRenderer.invoke("setup:set-context-option", name, value),
+  applyStreamPreset: (presetId) => ipcRenderer.invoke("setup:apply-stream-preset", presetId),
+  ping3080: () => ipcRenderer.invoke("setup:ping-3080"),
+  setStreamUrls: (payload) => ipcRenderer.invoke("setup:set-stream-urls", payload),
+  syncRimeNow: () => ipcRenderer.invoke("setup:sync-rime-now"),
 
   // 首次引导
   captureHotkey: (capturing) => ipcRenderer.send("onboarding:capture-hotkey", capturing),

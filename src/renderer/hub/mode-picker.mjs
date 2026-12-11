@@ -86,6 +86,14 @@ export function createModePicker({ refresh, configure }) {
       { class: "picker-note" },
       svg("i-circle-alert"),
       h("span", { text: gaps.join(" · ") }),
+      !way.problem &&
+        mode === "local" &&
+        h("button", {
+          type: "button",
+          class: "button ghost small",
+          text: t("home.mode.switchModel"),
+          onclick: () => go({ tab: way.needs[0]?.kind === "download" ? "transcribe" : "polish" }),
+        }),
       !way.problem && fix,
     );
   }
@@ -124,7 +132,14 @@ export function createModePicker({ refresh, configure }) {
                 t("home.mode.switching"),
               ),
           ),
-          h("span", { class: "picker-option-desc", text: t(`home.mode.desc.${mode}`) }),
+          h("span", {
+            class: "picker-option-desc",
+            text: t(
+              mode === "native" && wayOf(mode).anchorMode && wayOf(mode).anchorMode !== "off"
+                ? "home.mode.desc.nativeAnchored"
+                : `home.mode.desc.${mode}`,
+            ),
+          }),
           hopChain(wayOf(mode).hops, platformOf),
         ),
         h("span", { class: "radio-mark" }, svg("i-check")),

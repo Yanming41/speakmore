@@ -43,9 +43,32 @@ const unreachable = (error, detail) =>
  * @param {string} [context.apiKey] 当时用的那把：报错里带着它的话先抹掉
  * @param {(error: unknown, detail: string) => { kind: string, problem: object | string } | null} [context.classify]
  */
+function secretPartsOf(apiKey) {
+  if (!apiKey || typeof apiKey !== "string") return [];
+  const parts = new Set([apiKey]);
+  const trimmed = apiKey.trim();
+  if (/^vertex:/i.test(trimmed)) parts.add(trimmed.slice("vertex:".length).trim());
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed?.private_key === "string" && parsed.private_key) {
+        parts.add(parsed.private_key);
+        parts.add(parsed.private_key.replace(/\n/g, "\\n"));
+      }
+      if (typeof parsed?.private_key_id === "string" && parsed.private_key_id) {
+        parts.add(parsed.private_key_id);
+      }
+    } catch {
+      // 不是 JSON 就照原串抹掉
+    }
+  }
+  return [...parts].filter(Boolean);
+}
+
 export function toModelError(error, { provider, apiKey, classify }) {
   if (error instanceof ModelError) return error;
-  const scrub = (text) => (apiKey ? text.replaceAll(apiKey, "（key）") : text);
+  const secrets = secretPartsOf(apiKey);
+  const scrub = (text) => secrets.reduce((acc, secret) => acc.replaceAll(secret, "（key）"), text);
   const detail = scrub(String(error?.message ?? error));
   const origin = error?.stack ? scrub(String(error.stack)) : undefined;
   const make = (fields) => new ModelError({ ...fields, detail, origin, provider: provider.id });

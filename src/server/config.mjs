@@ -1,5 +1,6 @@
 import { LocalizedError } from "../i18n/index.mjs";
 import { DEFAULT_SOURCE, DEFAULT_TRANSCRIBER, findModel, findSource, MODELS, SOURCES } from "../models/catalog.mjs";
+import { readVertexKeyFile } from "../storage/settings.mjs";
 import { cloudTranscriberOf } from "./asr/cloud/vendors.mjs";
 import { normalizeBaseUrl, parseChatChoice } from "./chat/vendors.mjs";
 import { DEFAULT_MODE, DEFAULT_POLISH, keyVendorOf, keyVendorsOf, parseMode } from "./modes.mjs";
@@ -86,7 +87,7 @@ export function loadConfig(env) {
   // 路线要的每一家都要有 key（第一跳交给云端、润色交给另一家时是两家）
   const keys = {};
   for (const { id, keyEnv } of keyVendorsOf(route)) {
-    const key = env[keyEnv]?.trim();
+    const key = env[keyEnv]?.trim() || (id === "gemini" ? readVertexKeyFile(env.SPEAKMORE_VERTEX_KEY_FILE) : null);
     if (!key) throw new Error(`缺少环境变量 ${keyEnv}`);
     const keyProblem = apiKeyProblem(key);
     // 单独启动服务端是调试用的，报错照日志的习惯用英文

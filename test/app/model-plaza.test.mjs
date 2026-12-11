@@ -225,3 +225,19 @@ test("推荐组合按芯片挑：Intel 的 Mac 上换成 CPU 版的本机模型"
     ["native-gemini", "bailian-cloud", "local-deepseek-cpu", "private-sensevoice-cpu"],
   );
 });
+
+test("原生方式开了底稿纠错时：ways.native 如实画出底稿模型 → 原生模型两跳", async () => {
+  const plaza = await view({
+    mode: "native",
+    keys: { gemini: "stored" },
+    anchor: { mode: "fix", url: "http://100.65.155.48:8797/v1" },
+  });
+  assert.equal(plaza.ways.native.anchorMode, "fix");
+  assert.deepEqual(
+    plaza.ways.native.hops.map(({ maker, name }) => [maker, name]),
+    [
+      ["qwen", "3080 Qwen3-ASR 1.7B"],
+      ["gemini", "Gemini 3.6 Flash"],
+    ],
+  );
+});

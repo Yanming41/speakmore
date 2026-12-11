@@ -8,6 +8,7 @@ export const DEFAULT_HISTORY_LIMIT = 20;
 export async function history(args, io) {
   const { values, positionals } = parse(args, {
     limit: { type: "string", short: "n" },
+    latency: { type: "boolean", short: "l", default: false },
     json: { type: "boolean", default: false },
   });
   noPositionals(positionals, "history");
@@ -18,13 +19,17 @@ export async function history(args, io) {
   const db = io.openHistory(io.paths.historyDb, { readOnly: true });
   if (db !== null) {
     try {
-      rows = db.list({ limit });
+      rows = db.list({ limit, withStages: Boolean(values.latency || values.json) });
       const { dictations, failed } = db.stats();
       total = dictations + failed;
     } finally {
       db.close();
     }
   }
-  io.out(values.json ? JSON.stringify(rows) : renderHistory({ rows, total }, renderOptions(io)));
+  io.out(
+    values.json
+      ? JSON.stringify(rows)
+      : renderHistory({ rows, total }, { ...renderOptions(io), latency: values.latency }),
+  );
   return 0;
 }

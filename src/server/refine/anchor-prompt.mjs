@@ -30,9 +30,16 @@ const OUTPUT_RULES = `只输出一个 JSON 对象，不要别的文字：
 export const anchorSystemPrompt = (clean) =>
   [COMMON_RULES, clean ? FIX_AND_CLEAN : FIX_ONLY, OUTPUT_RULES].join("\n\n");
 
-/** 跟在录音后面的那句话：底稿放这里 */
-export const anchorRequest = (draft) =>
-  `<底稿>\n${draft}\n</底稿>\n对照上面的录音，列出底稿里要改的地方，只输出 JSON。`;
+/** 跟在录音（或纯文本）后面的那句话：底稿放这里 */
+export const anchorRequest = (draft, { textOnly = false, clean = true } = {}) => {
+  if (textOnly && clean) {
+    return `<底稿>\n${draft}\n</底稿>\n结合个人词典和屏幕上下文，找出底稿里同音/近音错词、英文专有名词或可清理的口头禅并改正，补全合适标点，只输出 JSON。`;
+  }
+  if (textOnly) {
+    return `<底稿>\n${draft}\n</底稿>\n结合个人词典和屏幕上下文，只找出底稿里同音/近音错词和英文专有名词并改正；保留所有口语语气词（如那个、嗯、就是、然后、吧）与原话节奏，只输出 JSON。`;
+  }
+  return `<底稿>\n${draft}\n</底稿>\n对照上面的录音，列出底稿里要改的地方，只输出 JSON。`;
+};
 
 /**
  * 模型回的清单。包在 ```json 里、前后多了话都认；认不出来抛错，由调用方退回底稿

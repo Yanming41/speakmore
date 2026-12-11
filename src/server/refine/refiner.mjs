@@ -66,22 +66,37 @@ export function createRefiner({
   async function refineByDraft(input, mode, { signal, audioId, context, dictionary, recent }) {
     let draft;
     try {
-      draft = (await anchor.draft(input.audio, input.mimeType, { signal, audioId })).trim();
+      draft = (
+        await anchor.draft(input.audio, input.mimeType, { signal, audioId, context, dictionary, recent })
+      ).trim();
     } catch (error) {
       log.warn("anchor_draft_failed", { audio_id: audioId, error: String(error?.message ?? error) });
       return null;
     }
     // 底稿是空的：多半没人说话，让原来的整理去判断（它会回无人声标记）
     if (draft === "") return null;
-    const reply = await metered("dictation", audioId, () =>
-      client.generate({
-        ...input,
-        systemPrompt: anchorSystemPrompt(mode === "fix_clean"),
-        reminder: anchorRequest(draft),
-        context: formatHints({ context, dictionary, recent }),
-        signal: withTimeout(signal),
-      }),
-    );
+    let reply;
+    try {
+      reply = await metered("dictation", audioId, () =>
+        client.generate({
+          ...input,
+          systemPrompt: anchorSystemPrompt(mode === "fix_clean"),
+          reminder: anchorRequest(draft),
+          context: formatHints({ context, dictionary, recent }),
+          signal: withTimeout(signal),
+        }),
+      );
+    } catch (error) {
+      if (!signal?.aborted && described(error).kind === "unavailable") {
+        log.warn("anchor_gemini_fallback_draft", {
+          audio_id: audioId,
+          draft_chars: draft.length,
+          error: described(error).detail.slice(0, 200),
+        });
+        return draft;
+      }
+      throw error;
+    }
     if (reply.problem) throw new LocalizedError(reply.problem);
     let result;
     try {
@@ -167,6 +182,33 @@ export function createRefiner({
     },
 
     /**
+     * 纯文本快速纠错（流式 3080 出底稿后用 Gemini 精修，免传音频，~0.5–0.8s）
+     * @returns {Promise<{ text: string, applied: object[], rejected: number }>}
+     */
+    async polishDraftText(draft, { clean = false, audioId = null, signal, context = null, dictionary = null, recent = null } = {}) {
+      const cleanDraft = String(draft ?? "").trim();
+      if (!cleanDraft || !client.ask) return { text: cleanDraft, applied: [], rejected: 0 };
+      const hints = formatHints({ context, dictionary, recent });
+      const promptText = [hints, anchorRequest(cleanDraft, { textOnly: true, clean })].filter(Boolean).join("\n\n");
+      try {
+        const reply = await metered("dictation", audioId, () =>
+          client.ask({
+            systemPrompt: anchorSystemPrompt(clean),
+            text: promptText,
+            signal: withTimeout(signal),
+          }),
+        );
+        if (reply.problem) return { text: cleanDraft, applied: [], rejected: 0 };
+        const result = applyEdits(cleanDraft, parseEdits(reply.text), { clean });
+        anchor?.onResult?.({ audioId, mode: clean ? "fix_clean" : "fix", applied: result.applied, rejected: result.rejected });
+        return result;
+      } catch (error) {
+        log.warn("stream_gemini_polish_fallback_draft", { audio_id: audioId, error: String(error?.message ?? error) });
+        return { text: cleanDraft, applied: [], rejected: 0 };
+      }
+    },
+
+    /**
      * 用户改了贴进去的字：问模型哪些是听错了的专有名词（learn-prompt.mjs）。这一家不支持纯文字问答时是 null
      * @param {{ inserted: string, edited: string }} edit
      * @param {{ audioId?: string | null, signal?: AbortSignal }} [options]
@@ -203,14 +245,25 @@ async function timed(log, transcode) {
  * @param {string} [options.thinkingLevel] 只有 Gemini 用得上
  * @param {(record: object) => void} [options.onCall] 记账，见 createRefiner
  * @param {object} [options.anchor] 底稿纠错，见 createRefiner
+ * @param {() => string} [options.fallbackModel] 主模型忙时的备用模型（现读，空 = 不降级），只有 Gemini 用得上
  */
-export async function createModelRefiner({ choice, apiKey, thinkingLevel, timeoutMs, log, onCall, anchor }) {
+export async function createModelRefiner({
+  choice,
+  apiKey,
+  thinkingLevel,
+  timeoutMs,
+  log,
+  onCall,
+  anchor,
+  fallbackModel,
+  vertexLocation,
+}) {
   const provider = findProvider(choice.provider);
   if (!provider) throw new LocalizedError(msg("key.unknownProvider", { id: choice.provider }));
   const adapter = await provider.load();
   return createRefiner({
     provider,
-    client: adapter.createClient({ apiKey, model: choice.model, thinkingLevel, log }),
+    client: adapter.createClient({ apiKey, model: choice.model, thinkingLevel, log, fallbackModel, vertexLocation }),
     audioTypes: adapter.AUDIO_TYPES,
     classify: adapter.classifyError,
     apiKey,

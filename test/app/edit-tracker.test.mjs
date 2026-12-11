@@ -48,7 +48,7 @@ const field = (value, extra = {}) => ({
   ...extra,
 });
 
-test("贴的那段被改了：停手 15 秒后结束，交出贴的和改后的", async () => {
+test("贴的那段被改了：停手 45 秒后结束，交出贴的和改后的", async () => {
   const h = harness([field("你好 派 agent 呢"), field("你好 派 agent 呢"), field("你好 Pi agent 呢")]);
   h.tracker.track({ audioId: "a1", inserted: "派 agent" });
   await h.done;
@@ -56,8 +56,8 @@ test("贴的那段被改了：停手 15 秒后结束，交出贴的和改后的"
     { audioId: "a1", inserted: "派 agent", edited: "Pi agent", reason: "track_timeout", app: "com.hnc.Discord" },
   ]);
   assert.equal(h.marks[0], true);
-  // 第 2 秒改的，之后 15 秒没再改
-  assert.equal(h.elapsed(), 200 + 2_000 + 15_000);
+  // 第 2 轮（500 ms）改的，之后 45 秒没再改
+  assert.equal(h.elapsed(), 200 + 500 + 45_000);
 });
 
 test("每改一次重新计时", async () => {
@@ -65,14 +65,37 @@ test("每改一次重新计时", async () => {
   h.tracker.track({ audioId: "a1", inserted: "b" });
   await h.done;
   assert.equal(h.edits[0].edited, "Y");
-  assert.equal(h.elapsed(), 200 + 3_000 + 15_000);
+  assert.equal(h.elapsed(), 200 + 750 + 45_000);
 });
 
-test("按了回车（发出去了）就结束；之后框被清空也用清空前的", async () => {
-  const h = harness([field("派 agent"), field("Pi agent", { enter: 1 })]);
+test("按了回车（发出去了、框被清空，即使残留后缀）就结束，并保留清空前改过的字", async () => {
+  const h = harness([
+    field("派 agent\ufeff\n"),
+    field("Pi agent\ufeff\n", { enter: 1 }),
+    field("\ufeff\n", { enter: 1 }),
+  ]);
   h.tracker.track({ audioId: "a1", inserted: "派 agent" });
   await h.done;
   assert.equal(h.edits[0].edited, "Pi agent");
+  assert.equal(h.edits[0].reason, "press_enter");
+});
+
+test("输入法按回车确认英文后输入框没清空：继续跟踪后续修改", async () => {
+  const h = harness([
+    field("先别麦"),
+    field("先别windows", { enter: 1 }),
+    field("先别windows", { enter: 1 }),
+    field("先别windows", { enter: 1 }),
+    field("先别windows", { enter: 1 }),
+    field("先别windows", { enter: 1 }),
+    field("先别windows", { enter: 1 }),
+    field("先别windows再改mac", { enter: 1 }),
+    field("先别windows再改mac", { enter: 2 }),
+    field("", { enter: 2 }),
+  ]);
+  h.tracker.track({ audioId: "a1", inserted: "先别麦" });
+  await h.done;
+  assert.equal(h.edits[0].edited, "先别windows再改mac");
   assert.equal(h.edits[0].reason, "press_enter");
 });
 
@@ -130,6 +153,14 @@ test("又开始听写了：正在跟的那次在下一次读之前收掉，已�
   await h.done;
   assert.equal(h.edits[0].edited, "Pi agent");
   assert.equal(h.edits[0].reason, "new_dictation");
+});
+
+test("又开始听写了：如果刚好清空前没来得及再读，仍取上一次快照", async () => {
+  const h = harness([field("派 agent"), field("Pi agent"), field("")]);
+  h.tracker.track({ audioId: "a1", inserted: "派 agent" });
+  await h.done;
+  assert.equal(h.edits[0].edited, "Pi agent");
+  assert.equal(h.edits[0].reason, "clear_input_box");
 });
 
 test("贴的那段现在是什么：前后两截都还在原处才认得出", () => {

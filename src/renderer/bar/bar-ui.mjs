@@ -53,6 +53,8 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
   let controls = false;
   /** 条上方的操作提示显示不显示（设置里的 barHint） */
   let hintShown = true;
+  /** 3080 实时流式预览文字（录音时盖在提示行上，Windows HTML 条和 macOS 原生胶囊同时生效） */
+  let livePreview = "";
   const wave = createWave({ bars: WAVE_BARS });
   /** 正在听时每帧画一次声波；不在听是 null */
   let waveFrame = null;
@@ -99,7 +101,10 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
   }
 
   function drawHint() {
-    const parts = hintFor(view, { keycap, cancellable: controls, shown: hintShown }, t);
+    const parts =
+      view === View.RECORDING && livePreview
+        ? [livePreview]
+        : hintFor(view, { keycap, cancellable: controls, shown: hintShown }, t);
     hint.replaceChildren(
       ...parts.map((part) =>
         typeof part === "string" ? part : Object.assign(document.createElement("kbd"), { textContent: part.key }),
@@ -133,6 +138,7 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
 
   function hide() {
     view = View.HIDDEN;
+    livePreview = "";
     syncCapture();
     syncWave();
     if (native) host.look({ view, text: "", hint: [], controls });
@@ -158,6 +164,7 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
         hide();
         return;
       }
+      if (next !== View.RECORDING) livePreview = "";
       view = next;
       body.dataset.view = next;
       message.textContent = text ?? "";
@@ -218,6 +225,19 @@ export function createBarUi({ document, host, keycap: initialKeycap, t: initialT
       if (view === View.HIDDEN) return;
       message.textContent = text ?? "";
       drawHint();
+    },
+
+    /** 3080 流式识别的实时预览文字，录音时显示在悬浮条提示行（兼容 macOS 原生胶囊） */
+    setLivePreview(text, revisionsCount = 0) {
+      const clean = String(text ?? "").trim();
+      let formatted = "";
+      if (clean) {
+        const clipped = clean.length > 26 ? `…${clean.slice(-26)}` : clean;
+        formatted = revisionsCount > 0 ? `↻${revisionsCount} ${clipped}` : clipped;
+      }
+      if (formatted === livePreview) return;
+      livePreview = formatted;
+      if (view === View.RECORDING) drawHint();
     },
   };
 }

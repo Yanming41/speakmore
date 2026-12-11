@@ -1,3 +1,4 @@
+import { formatLatencyBreakdown } from "../../usage/format.mjs";
 import { INDENT, paint } from "./text.mjs";
 
 // 历史（speakmore history）：按天分组，新的在前。
@@ -42,9 +43,9 @@ function dayHeading(date, parts, { now, timeZone, t }) {
  * @param {object} view
  * @param {Array<object>} view.rows 新的在前（历史库 list() 给的顺序）
  * @param {number} view.total 库里一共多少条
- * @param {{ color: boolean, now: Date, timeZone?: string, t: Function }} options timeZone 不给就用系统的；t 是界面语言的翻译函数
+ * @param {{ color: boolean, now: Date, timeZone?: string, t: Function, latency?: boolean }} options
  */
-export function renderHistory({ rows, total }, { color, now, timeZone, t }) {
+export function renderHistory({ rows, total }, { color, now, timeZone, t, latency = false }) {
   const c = paint(color);
   if (rows.length === 0) return `${t("cli.history.empty", { command: c.bold("speakmore") })}\n`;
 
@@ -77,6 +78,10 @@ export function renderHistory({ rows, total }, { color, now, timeZone, t }) {
       // 段落之间的空行不带缩进，免得行尾留一串空格
       else lines.push(line === "" ? "" : `${continuation}${line}`);
     });
+    if (latency) {
+      const breakdown = formatLatencyBreakdown(entry.stages, t);
+      if (breakdown) lines.push(`${continuation}${c.dim(breakdown)}`);
+    }
   }
 
   if (rows.length < total) {

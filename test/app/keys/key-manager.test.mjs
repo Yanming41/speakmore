@@ -133,6 +133,8 @@ function setup({
   env = {},
   external = false,
   routeFor,
+  fileKeyFor,
+  hasFileKey,
 } = {}) {
   const service = external ? null : fakeService(verdicts);
   const other = provider === "gemini" ? "openai" : "gemini";
@@ -147,6 +149,8 @@ function setup({
     provider: findVendor(provider),
     keyStores,
     ...(routeFor ? { routeFor } : {}),
+    ...(fileKeyFor ? { fileKeyFor } : {}),
+    ...(hasFileKey ? { hasFileKey } : {}),
     env,
     log: { info: record("info"), warn: record("warn"), error: record("error") },
     onChange: () => changes++,
@@ -742,4 +746,24 @@ test("删掉正在走的路线里另一家的 key：整条路线停下，状态�
   assert.equal(keys.current.state, "missing");
   assert.equal(keys.current.vendor.id, "bailian");
   assert.equal(service.using, null);
+});
+
+test("配置了 fileKeyFor（例如 Vertex 服务账号文件）：优先于本地 key-bin，低于环境变量，sources 报 env", async () => {
+  const withFile = setup({
+    stored: "stored-key",
+    fileKeyFor: (id) => (id === "gemini" ? "file-sa-key" : null),
+    hasFileKey: (id) => id === "gemini",
+  });
+  await withFile.keys.loadAtStartup();
+  assert.equal(withFile.service.using, "file-sa-key");
+  assert.equal(withFile.keys.sources().gemini, "env");
+
+  const envWins = setup({
+    env: { GEMINI_API_KEY: "env-key" },
+    stored: "stored-key",
+    fileKeyFor: (id) => (id === "gemini" ? "file-sa-key" : null),
+    hasFileKey: (id) => id === "gemini",
+  });
+  await envWins.keys.loadAtStartup();
+  assert.equal(envWins.service.using, "env-key");
 });

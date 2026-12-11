@@ -66,6 +66,18 @@ const MIGRATIONS = [
    ALTER TABLE model_calls_new RENAME TO model_calls;
    CREATE INDEX model_calls_created_at ON model_calls (created_at);
    CREATE INDEX model_calls_audio_id ON model_calls (audio_id);`,
+  // 贴字后用户改过的话，改后的文字存在原记录上（edit-tracker 跟到的）；没改或没跟到的为空。
+  // 退回 3：sqlite3 ~/.speakmore/data/history.db "ALTER TABLE history DROP COLUMN edited_text; PRAGMA user_version = 3;"
+  `ALTER TABLE history ADD COLUMN edited_text TEXT;`,
+  // 改后文字怎么来的：tracked 是当时跟到的，recovered 是事后从后面录音的屏幕上下文里找回来的（可信度低一档）。
+  // 退回 4：sqlite3 ~/.speakmore/data/history.db "ALTER TABLE history DROP COLUMN edited_source; PRAGMA user_version = 4;"
+  `ALTER TABLE history ADD COLUMN edited_source TEXT CHECK (edited_source IN ('tracked', 'recovered'));`,
+  // 每次听写的分环节耗时明细（转码、传输、ASR推理、粘贴上屏等，按顺序存 JSON），不污染 model_calls 花费表。
+  // 退回 5：sqlite3 ~/.speakmore/data/history.db "DROP TABLE stage_timings; PRAGMA user_version = 5;"
+  `CREATE TABLE IF NOT EXISTS stage_timings (
+     audio_id    TEXT PRIMARY KEY,
+     stages_json TEXT NOT NULL
+   );`,
 ];
 
 function migrate(db) {
@@ -125,6 +137,10 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
     `INSERT INTO history (id, status, refined_text, error, duration, audio_local_path, created_at)
      VALUES (:id, :status, :refinedText, :error, :duration, :audioLocalPath, :createdAt)`,
   );
+  const setEdited = db.prepare("UPDATE history SET edited_text = :editedText, edited_source = :source WHERE id = :id");
+  const upsertStages = db.prepare(
+    "INSERT OR REPLACE INTO stage_timings (audio_id, stages_json) VALUES (:audioId, :stagesJson)",
+  );
   const insertCall = db.prepare(
     `INSERT INTO model_calls (audio_id, purpose, provider, model, input_tokens, audio_tokens, cached_tokens,
                               output_tokens, thinking_tokens, cost_usd, latency_ms, created_at)
@@ -139,6 +155,7 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
      )
      SELECT recent.id, recent.status, recent.refined_text AS refinedText, recent.error, recent.duration,
             recent.audio_local_path AS audioLocalPath, recent.created_at AS createdAt,
+            recent.edited_text AS editedText, recent.edited_source AS editedSource,
             count(call.id) AS calls,
             sum(call.input_tokens) AS inputTokens,
             sum(call.output_tokens) AS outputTokens,
@@ -197,14 +214,74 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
       insert.run(entry);
     },
     /**
-     * 最近的记录，新的在前。每一条带上它的用量 usage：{ calls, inputTokens, outputTokens, costUsd, latencyMs }，
-     * 夹着时间戳重来过的几次加在一起；没记过账的（没调到模型就失败了，或者记账之前的版本存的）是 null
+     * 记下用户贴字后改成了什么。记录不存在（比如还没存进去）时返回 false
+     * @param {string} id audio_id
+     * @param {string} editedText
+     * @param {"tracked" | "recovered"} [source] 当时跟到的，还是事后找回来的
      */
-    list({ limit = 200 } = {}) {
-      return select.all({ limit }).map(({ calls, inputTokens, outputTokens, costUsd, latencyMs, ...row }) => ({
+    setEdited(id, editedText, source = "tracked") {
+      return setEdited.run({ id, editedText, source }).changes > 0;
+    },
+    setStages(audioId, stages) {
+      if (!audioId || !Array.isArray(stages) || stages.length === 0) return;
+      upsertStages.run({ audioId, stagesJson: JSON.stringify(stages) });
+    },
+    /**
+     * 最近的记录，新的在前。每一条带上它的用量 usage：{ calls, inputTokens, outputTokens, costUsd, latencyMs }，
+     * 夹着时间戳重来过的几次加在一起；没记过账的（没调到模型就失败了，或者记账之前的版本存的）是 null。
+     * withStages 为 true 时附带分环节耗时列表（转码、网络传输、ASR 推理、大模型每次调用、贴字、学词）。
+     */
+    list({ limit = 200, withStages = false } = {}) {
+      const rows = select.all({ limit }).map(({ calls, inputTokens, outputTokens, costUsd, latencyMs, ...row }) => ({
         ...row,
         usage: calls === 0 ? null : { calls, inputTokens, outputTokens, costUsd, latencyMs },
       }));
+      if (!withStages || rows.length === 0) return rows;
+      const byAudio = new Map();
+      const timingsByAudio = new Map();
+      const ids = rows.map(({ id }) => id);
+      const placeholders = ids.map(() => "?").join(", ");
+      const stageRows = db
+        .prepare(
+          `SELECT audio_id AS audioId, purpose, provider, model, input_tokens AS inputTokens,
+                  output_tokens AS outputTokens, thinking_tokens AS thinkingTokens,
+                  cost_usd AS costUsd, latency_ms AS latencyMs
+           FROM model_calls WHERE audio_id IN (${placeholders}) ORDER BY id ASC`,
+        )
+        .all(...ids);
+      for (const { audioId, ...stage } of stageRows) {
+        let list = byAudio.get(audioId);
+        if (!list) {
+          list = [];
+          byAudio.set(audioId, list);
+        }
+        list.push(stage);
+      }
+      const timingRows = db
+        .prepare(
+          `SELECT audio_id AS audioId, stages_json AS stagesJson FROM stage_timings WHERE audio_id IN (${placeholders})`,
+        )
+        .all(...ids);
+      for (const { audioId, stagesJson } of timingRows) {
+        try {
+          const parsed = JSON.parse(stagesJson);
+          if (Array.isArray(parsed)) timingsByAudio.set(audioId, parsed);
+        } catch {
+          // 坏掉的条目跳过，不影响正常记录
+        }
+      }
+      return rows.map((row) => {
+        const preAndPost = timingsByAudio.get(row.id) ?? [];
+        const hasDetailedAsr = preAndPost.some(({ kind }) => kind === "asr_infer" || kind === "asr_net");
+        const pasteStages = preAndPost.filter(({ kind }) => kind === "paste");
+        const preStages = preAndPost.filter(({ kind }) => kind !== "paste");
+        const modelStages = (byAudio.get(row.id) ?? []).filter(
+          (call) => !(hasDetailedAsr && call.provider === "local" && call.purpose === "dictation"),
+        );
+        const dictationCalls = modelStages.filter(({ purpose }) => purpose === "dictation");
+        const learnCalls = modelStages.filter(({ purpose }) => purpose !== "dictation");
+        return { ...row, stages: [...preStages, ...dictationCalls, ...pasteStages, ...learnCalls] };
+      });
     },
     /**
      * 说了多少次、多少字、多长时间（只数完成的），失败了几次，以及花了多少美元（验证 key 的也算）。

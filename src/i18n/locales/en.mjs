@@ -101,6 +101,7 @@ export default {
         "Where on-device models download from: cn is SpeakMore's mirror in China, original is Hugging Face. If the chosen one stalls, the other is tried",
       acceleration:
         "Whether on-device models use the GPU: auto uses it when there is one and falls back to the CPU if it fails; cpu uses only the CPU (for GPU driver trouble, or to leave the GPU to other programs)",
+      fallbackModel: "Backup Gemini model used when the main one keeps answering 503 (high demand), or off",
       micDevice: "Which microphone to record with: a device id, empty follows the system default",
       barHint: "Whether the hint line above the voice bar (press … to finish · esc to cancel) shows: on or off",
       context:
@@ -115,8 +116,18 @@ export default {
         "Whether your dictionary goes to the model as reference: on or off (it still keeps words either way)",
       anchor:
         "Draft correction: off; fix (an on-device draft first, the model only fixes misheard words) or fix_clean (also removes fillers). Needs the SenseVoice model downloaded; without it dictation works as usual",
+      anchorUrl: "Remote draft ASR URL (up to /v1, e.g. http://100.65.155.48:8797/v1): off uses on-device SenseVoice",
+      streamMode:
+        "3080 streaming ASR mode: hybrid_2pass (recommended), qwen3_bhpr, chunked_vad, paraformer, off (upload full audio), or gemini_direct (cloud only)",
+      s2wBackend: "Polish backend after streaming ASR draft: gemini (text-only), local_3080 (offline Qwen3-S2W), or off",
+      liveS2w: "Pre-polish clauses while speaking: on or off",
+      geminiClean: "Remove spoken fillers during Gemini polish: off preserves natural tone (recommended), on cleans fillers",
       shadowAsr:
         "Shadow transcription: off, or the address of a transcription service (up to /v1, e.g. http://100.127.0.92:8790/v1). After the native route finishes, the recording is also transcribed there word for word and both results are saved next to it for comparison, never shown",
+      syncUrl: "Three-device sample sync hub URL: off, or hub root URL (e.g. http://100.65.155.48:8795)",
+      syncToken: "Three-device sync bearer token",
+      vertexKeyFile: "Vertex AI Service Account JSON file path (e.g. ~/.speakmore/vertex-sa.json): off to use API key",
+      vertexLocation: "Vertex AI region: global by default, or a region such as us-central1",
       theme: "Which theme the windows use",
       language: "Interface language; system follows your Mac",
     },
@@ -169,6 +180,7 @@ export default {
     auto: "Automatic (GPU if available)",
     cpu: "CPU only",
   },
+  fallbackModels: { off: "Off" },
   micDevices: { system: "System default", missing: "(selected microphone not connected)" },
   barHints: {
     on: "Shown",
@@ -191,6 +203,31 @@ export default {
     fix: "Fix words only",
     fix_clean: "Fix words and remove fillers",
   },
+  anchorUrls: {
+    on: "Remote draft ASR",
+    off: "Off",
+  },
+  streamModes: {
+    hybrid_2pass: "⭐ 3080 Hybrid 2-Pass (live + dynamic fix)",
+    qwen3_bhpr: "3080 Qwen3-BHPR (streaming)",
+    chunked_vad: "3080 Chunked VAD pre-ASR",
+    paraformer: "3080 Paraformer (fast)",
+    off: "Classic (upload full audio after stop)",
+    gemini_direct: "Cloud Gemini Direct (bypass 3080)",
+  },
+  s2wBackends: {
+    gemini: "⭐ Gemini text-only polish (no audio upload)",
+    local_3080: "🏠 3080 Local Qwen3-S2W (offline & instant)",
+    off: "Off (raw ASR draft)",
+  },
+  liveS2ws: {
+    on: "On (pre-polish while speaking)",
+    off: "Off",
+  },
+  geminiCleans: {
+    off: "Keep natural spoken tone (fix words only)",
+    on: "Clean up fillers & hesitation",
+  },
   anchorNotice: {
     applied: "Corrected {count}: {changes}",
     removed: "(removed)",
@@ -202,6 +239,18 @@ export default {
   shadowAsrs: {
     on: "Sent to a transcription service",
     off: "Off",
+  },
+  syncUrls: {
+    on: "Syncing",
+    off: "Off",
+  },
+  vertexKeyFiles: {
+    on: "Service account file",
+    off: "Off",
+  },
+  syncTokens: {
+    set: "Set",
+    empty: "Empty",
   },
   learnEdits: {
     on: "On",
@@ -366,6 +415,7 @@ export default {
   hub: {
     pages: "Pages",
     home: "Home",
+    streaming: "Streaming",
     models: "Models",
     history: "History",
     dictionary: "Dictionary",
@@ -376,10 +426,101 @@ export default {
     switchWay: "Switch mode",
   },
 
+  streaming: {
+    title: "3080 Streaming & Polish",
+    lead: "Full streaming ASR & polishing controls in sync with mobile · Pick a one-click preset or mix recognition engine, polish backend and tone options (takes effect immediately)",
+    presetsTitle: "One-click scenario presets",
+    presets: {
+      "3080_gemini": {
+        title: "⭐ 3080 Stream + Gemini Polish",
+        desc: "3080 hybrid live draft + dynamic fix, then text-only Gemini polish (no audio upload, natural tone)",
+      },
+      "3080_local": {
+        title: "🏠 Full Local 3080 Fast",
+        desc: "Paraformer + Qwen3-1.7B + fine-tuned Qwen3-0.6B-S2W, 0.2–0.5s fully local",
+      },
+      cloud_gemini: {
+        title: "☁️ Cloud Gemini Direct",
+        desc: "Bypass 3080 and send audio straight to cloud Gemini when away from LAN",
+      },
+    },
+    modeTitle: "1. Speech recognition engine (live streaming)",
+    modes: {
+      hybrid_2pass: {
+        title: "3080 Hybrid 2-Pass (Recommended)",
+        desc: "Paraformer 600ms instant preview + Qwen3-1.7B dynamic revision for both speed and accuracy",
+      },
+      qwen3_bhpr: {
+        title: "3080 Qwen3-1.7B Streaming",
+        desc: "1.2s stepped rollback revision, most accurate for mixed Chinese & English terms",
+      },
+      chunked_vad: {
+        title: "3080 Chunked VAD Pre-ASR",
+        desc: "Auto-splits on breath pauses and pre-transcribes while speaking, great for long dictations",
+      },
+      paraformer: {
+        title: "3080 Paraformer Fast Stream",
+        desc: "Ultra-low-latency streaming ASR for fast Chinese dictation",
+      },
+      off: {
+        title: "Classic (upload full audio after stop)",
+        desc: "Use the original stop-then-upload pipeline",
+      },
+      gemini_direct: {
+        title: "Cloud Gemini Direct",
+        desc: "Skip 3080 completely and upload audio directly to Gemini",
+      },
+    },
+    polishTitle: "2. Spoken-to-written polish backend",
+    polishes: {
+      gemini: {
+        title: "Gemini Text-Only Polish (Recommended)",
+        desc: "No audio upload; uses screen context & personal dictionary to fix homophones and English terms",
+      },
+      local_3080: {
+        title: "3080 Local Qwen3-0.6B-S2W",
+        desc: "Fine-tuned on your own history for instant offline polishing",
+      },
+      off: {
+        title: "Off (raw ASR draft)",
+        desc: "Zero extra latency, paste the 3080 ASR draft directly",
+      },
+    },
+    switchesTitle: "3. Streaming & tone switches",
+    liveS2wTitle: "Live pre-polish while speaking",
+    liveS2wDesc: "Pre-polish stable clauses on 3080 during speech so finish latency is near zero (recommended)",
+    geminiCleanTitle: "Remove spoken fillers in Gemini polish",
+    geminiCleanDesc: "Off (default): preserve natural fillers & rhythm, fix misheard words only; On: tighten phrasing",
+    serverTitle: "4. 3080 Server & 3-Platform Rime Sync",
+    anchorUrlLabel: "3080 Streaming ASR URL (up to /v1)",
+    anchorUrlPlaceholder: "http://100.65.155.48:8797/v1",
+    syncUrlLabel: "3-Platform Sync Hub URL",
+    syncUrlPlaceholder: "http://100.65.155.48:8795",
+    saveUrls: "Save URLs",
+    urlsSaved: "Server URLs saved and active for the next dictation",
+    syncRime: "Sync 3-Platform Rime Dicts Now",
+    syncRimeRunning: "Syncing personal words & weekly hotwords and deploying Rime…",
+    syncRimeOk: "Rime sync completed: {detail}",
+    syncRimeFail: "Rime sync failed: {reason}",
+  },
+
   plaza: {
     context: {
-      title: "Context",
-      lead: "What goes to the model along with your recording. More helps it get on-screen names right, but also makes it more likely to add words you never said",
+      title: "Context & Streaming",
+      lead: "Pick a one-click preset or fine-tune 3080 streaming ASR, polishing and on-screen context (takes effect immediately)",
+      streamTitle: "3080 Streaming & Polish",
+      preset3080Gemini: "⭐ 3080 Stream + Gemini Polish",
+      preset3080Local: "🏠 Full Local 3080 Fast",
+      presetCloudGemini: "☁️ Cloud Gemini Direct",
+      ping3080: "Test 3080",
+      pingRunning: "Checking 3080…",
+      pingOk: "3080 online ({ms} ms · {version})",
+      pingFail: "3080 unreachable: {reason}",
+      presetApplied: "Applied preset: {name}",
+      streamMode: "Speech recognition",
+      s2wBackend: "Polish backend",
+      liveS2w: "Live pre-polish",
+      geminiClean: "Gemini filler cleanup",
       screenText: "On-screen text limit",
       recentCount: "Recent dictations",
       dictionaryHint: "Personal dictionary",
@@ -589,6 +730,7 @@ export default {
     tokens: "Tokens",
     count: "Count",
     latency: "Latency",
+    latencyP90: "{median} · P90 {p90}",
     local: "On-device",
     free: "Free",
     sum: "Total",
@@ -604,6 +746,7 @@ export default {
       meta: "Choose one of three · Each keeps its own models",
       desc: {
         native: "Audio straight to the model · One request",
+        nativeAnchored: "Draft correction · Transcribe first, then fix words",
         local: "Speech transcription · Text polishing",
         private: "On-device transcription · Nothing uploaded",
       },
@@ -614,6 +757,7 @@ export default {
         url: "No custom service URL",
       },
       fix: "Set up",
+      switchModel: "Change model",
       switching: "Switching",
       failed: "Not switched",
       switched: "Switched to {mode}",
@@ -637,6 +781,11 @@ export default {
     model: "Model {latency} · {cost}",
     tokens: "In {input} · out {output} tokens",
     tokensCalls: "In {input} · out {output} tokens · {calls} calls",
+    stageRetried: "timed out",
+    stageLearn: "Learn",
+    stageTranscode: "Transcode",
+    stageNet: "3080 net",
+    stagePaste: "Paste",
     unpriced: "price unknown",
   },
 
@@ -669,6 +818,7 @@ export default {
     language: "Language",
     modelSource: "Model download source",
     acceleration: "On-device model acceleration",
+    fallbackModel: "Backup model",
     micDevice: "Microphone",
     micListFailed: "Could not list microphones: {reason}",
     micDeviceFailed: "Microphone not changed: {reason}",

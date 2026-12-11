@@ -50,9 +50,11 @@ test("存进去的记录能原样读出来，新的在前；目录不存在会�
         error: "服务端没有回应",
         createdAt: "2026-10-13T09:00:00.000Z",
       }),
+      editedText: null,
+      editedSource: null,
       usage: null,
     },
-    { ...entry(), usage: null },
+    { ...entry(), editedText: null, editedSource: null, usage: null },
   ]);
   assert.equal(history.list({ limit: 1 }).length, 1);
   history.close();
@@ -400,9 +402,68 @@ test("记账之前的版本建的库（版本 1）打开时升上来：原来的
   old.close();
 
   const history = openHistory(path);
-  assert.deepEqual(history.list(), [{ ...entry(), usage: null }]);
+  assert.deepEqual(history.list(), [{ ...entry(), editedText: null, editedSource: null, usage: null }]);
   assert.equal(history.usage().calls, 0);
   history.addCall(call());
   assert.equal(history.list()[0].usage.calls, 1);
+  history.close();
+});
+
+test("贴字后改过的文字存在原记录上；记录不存在时说没存上", () => {
+  const history = openHistory(join(dir, "history.db"));
+  history.add(entry());
+  assert.equal(history.setEdited("a1", "我们后天开会吧。"), true);
+  assert.equal(history.list()[0].editedText, "我们后天开会吧。");
+  assert.equal(history.list()[0].refinedText, "我们后天开会。");
+  assert.equal(history.list()[0].editedSource, "tracked");
+  assert.equal(history.setEdited("a1", "我们后天开会呀。", "recovered"), true);
+  assert.equal(history.list()[0].editedSource, "recovered");
+  assert.equal(history.setEdited("nope", "x"), false);
+  history.close();
+});
+
+test("版本 3 的库打开时升上来：原来的记录在，改后文字为空", () => {
+  const path = join(dir, "history.db");
+  const first = openHistory(path);
+  first.add(entry());
+  first.close();
+  const raw = new DatabaseSync(path);
+  raw.exec(
+    "ALTER TABLE history DROP COLUMN edited_text; ALTER TABLE history DROP COLUMN edited_source; PRAGMA user_version = 3;",
+  );
+  raw.close();
+  const history = openHistory(path);
+  assert.equal(history.list()[0].editedText, null);
+  history.close();
+});
+
+test("list({ withStages: true }) 合并分环节 stage_timings 与 model_calls，不加参数时仍保持旧形状", () => {
+  const history = openHistory(join(dir, "history.db"));
+  history.addCall(
+    call({
+      provider: "local",
+      model: "qwen3-asr-1.7b",
+      inputTokens: 0,
+      audioTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      latencyMs: 772,
+    }),
+  );
+  history.addCall(call({ model: "gemini-3.8-flash", latencyMs: 1300, costUsd: 0.002 }));
+  history.addCall(call({ purpose: "learn", model: "gemini-3.8-flash", latencyMs: 800, costUsd: 0.0001 }));
+  history.add(entry());
+  history.setStages("a1", [
+    { kind: "transcode", ms: 42 },
+    { kind: "asr_net", model: "3080", ms: 185 },
+    { kind: "asr_infer", model: "Qwen3-ASR 1.7B", ms: 545 },
+    { kind: "paste", ms: 310 },
+  ]);
+  assert.equal("stages" in history.list()[0], false);
+  const [withStages] = history.list({ withStages: true });
+  assert.deepEqual(
+    withStages.stages.map((s) => s.kind ?? `${s.purpose}:${s.model}`),
+    ["transcode", "asr_net", "asr_infer", "dictation:gemini-3.8-flash", "paste", "learn:gemini-3.8-flash"],
+  );
   history.close();
 });

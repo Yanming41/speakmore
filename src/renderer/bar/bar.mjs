@@ -72,20 +72,36 @@ const ACTIONS = {
 const describe = problemOf;
 
 function start() {
-  const current = { audioId: crypto.randomUUID(), recording: null, cancelled: false };
+  const current = { audioId: crypto.randomUUID(), recording: null, cancelled: false, streaming: false };
   session = current;
   (async () => {
-    await voice.begin(current.audioId);
-    const { micDevice } = await window.speakmore.config();
+    const [, { micDevice }, streamInfo] = await Promise.all([
+      voice.begin(current.audioId),
+      window.speakmore.config(),
+      window.speakmore.streamStart?.(current.audioId).catch(() => ({ active: false })) ?? Promise.resolve({ active: false }),
+    ]);
+    current.streaming = Boolean(streamInfo?.active);
     const recording = await startRecording({
       deviceId: micDevice,
       onChunk: (chunk) => voice.sendChunk(chunk),
+      onPcm: current.streaming
+        ? (pcmBuffer) => {
+            if (current.cancelled) return;
+            window.speakmore
+              .streamPcm?.(current.audioId, pcmBuffer)
+              .then((res) => {
+                if (!current.cancelled && res?.liveText) ui.setLivePreview(res.liveText, res.revisionsCount ?? 0);
+              })
+              .catch(() => {});
+          }
+        : undefined,
       onLevel: ui.level,
       onError: (error) => dispatch({ type: "FAILED", message: describe(error) }),
     });
     // 等麦克风的这一小段时间里用户可能已经取消了
     if (current.cancelled) {
       recording.cancel();
+      if (current.streaming) window.speakmore.streamCancel?.(current.audioId).catch(() => {});
       return;
     }
     current.recording = recording;
@@ -105,25 +121,41 @@ function describeStartError(error) {
 
 function cancel() {
   clearTimeout(maxDurationTimer);
+  ui.setLivePreview("");
   if (!session) return;
   session.cancelled = true;
   session.recording?.cancel();
+  if (session.streaming) window.speakmore.streamCancel?.(session.audioId).catch(() => {});
   session = null;
   voice.abandon();
 }
 
 async function stop() {
   clearTimeout(maxDurationTimer);
+  ui.setLivePreview("");
   const current = session;
   session = null;
   let recorded = null;
   try {
     recorded = await current.recording.stop();
     if (!recorded.hadSignal) {
+      if (current.streaming) window.speakmore.streamCancel?.(current.audioId).catch(() => {});
       voice.abandon();
       throw new LocalizedError(msg("bar.noSignal"));
     }
-    const text = await voice.finish({ durationSeconds: recorded.durationSeconds });
+    let text = null;
+    if (current.streaming) {
+      const streamed = await window.speakmore
+        .streamFinish?.(current.audioId, recorded.tailPcm)
+        .catch(() => ({ fallback: true }));
+      if (streamed && !streamed.fallback && streamed.text) {
+        text = streamed.text;
+        voice.abandon();
+      }
+    }
+    if (text === null) {
+      text = await voice.finish({ durationSeconds: recorded.durationSeconds });
+    }
     const { notice } = await window.speakmore.deliver({
       audioId: current.audioId,
       text,

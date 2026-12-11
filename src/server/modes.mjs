@@ -38,9 +38,11 @@ export const MODES = Object.freeze([
     /** 要用谁家的 key，主的那家在最后 */
     keyVendors: (route) => [findProvider(route.model.provider)],
     describe: (route) => formatModelChoice(route.model),
-    create: ({ route, keys, log, onCall, anchor }) =>
+    create: ({ route, keys, log, onCall, anchor, fallbackModel, vertexLocation }) =>
       createModelRefiner({
         anchor,
+        fallbackModel,
+        vertexLocation,
         choice: route.model,
         apiKey: keys[route.model.provider],
         thinkingLevel: route.thinkingLevel,

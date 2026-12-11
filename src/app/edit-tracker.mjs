@@ -15,11 +15,13 @@ const START_DELAY_MS = 200;
  */
 const FIND_RETRY_MS = 300;
 const FIND_WITHIN_MS = 1_500;
-const POLL_MS = 1_000;
-/** 多久没再改就结束。每改一次重新计时，和原版一样 */
-const IDLE_MS = 15_000;
+const POLL_MS = 250;
+/** 按回车后先再盯一小会儿看输入框是否真的发出清空/失焦，避免中文输入法回车确认英文时误断跟踪 */
+const ENTER_SETTLE_MS = 1_250;
+/** 多久没再改就结束。每改一次重新计时 */
+const IDLE_MS = 45_000;
 /** 不管还改不改，最长跟多久：一直开着的框（比如终端）不能让它永远跟下去 */
-const LIMIT_MS = 120_000;
+const LIMIT_MS = 180_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -93,6 +95,9 @@ export function createEditTracker({ readField, onEdited, log, wait = sleep, now 
     const around = { prefix: value.slice(0, at), suffix: value.slice(at + inserted.length) };
     const startedAt = now();
     let last = value;
+    let lastNonEmptyEdited = null;
+    let baselineEnter = first.enter ?? 0;
+    let enterPendingAt = null;
     let changedAt = startedAt;
     let reason = "track_limit";
 
@@ -104,34 +109,55 @@ export function createEditTracker({ readField, onEdited, log, wait = sleep, now 
       }
       const field = await readField({});
       if (!field || field.error) {
-        reason = "lost_focus";
+        reason = enterPendingAt !== null ? "press_enter" : "lost_focus";
         break;
       }
       if (!field.same) {
-        reason = "switch_input_box";
+        reason = enterPendingAt !== null ? "press_enter" : "switch_input_box";
         break;
       }
       const text = field.value ?? "";
       // 清空了：多半是发出去了。比的是清空之前最后一次读到的
       if (text === "") {
-        reason = "clear_input_box";
+        reason = enterPendingAt !== null ? "press_enter" : "clear_input_box";
         break;
+      }
+      const snap = insertedNow(text, around);
+      // Discord 等编辑器清空后仍可能留着后缀空白（如 \ufeff\n），刚按完回车遇到这种情况也算发出
+      if (enterPendingAt !== null && snap !== null && snap.trim() === "") {
+        reason = "press_enter";
+        break;
+      }
+      if (snap !== null && snap.trim() !== "") {
+        lastNonEmptyEdited = snap;
       }
       if (text !== last) {
         last = text;
         changedAt = now();
       }
-      if (field.enter > first.enter) {
-        reason = "press_enter";
-        break;
+      if ((field.enter ?? 0) > baselineEnter) {
+        if (enterPendingAt === null) {
+          enterPendingAt = now();
+        } else if (now() - enterPendingAt >= ENTER_SETTLE_MS) {
+          // 回车后输入框依然在原位且内容还在：多半是输入法回车上屏英文或换行，放过这一次回车继续跟
+          baselineEnter = field.enter;
+          enterPendingAt = null;
+        }
       }
-      if (now() - changedAt >= IDLE_MS) {
+      if (enterPendingAt === null && now() - changedAt >= IDLE_MS) {
         reason = "track_timeout";
         break;
       }
     }
 
-    const edited = insertedNow(last, around);
+    let edited = insertedNow(last, around);
+    if (
+      (reason === "press_enter" || reason === "clear_input_box") &&
+      (edited === null || edited.trim() === "") &&
+      lastNonEmptyEdited !== null
+    ) {
+      edited = lastNonEmptyEdited;
+    }
     // 只记长度和结局，不记字：框里是用户写的东西
     log.info("edit_tracked", {
       audio_id: audioId,

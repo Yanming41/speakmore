@@ -31,6 +31,7 @@ function summarize({ latenciesMs, models: _models, ...totals }) {
  */
 function whoIs({ provider, model }) {
   if (provider === "local") {
+    if (model === "qwen3-asr-1.7b") return { name: "3080 Qwen3-ASR 1.7B", icon: "qwen", local: true };
     const found = findModel(model);
     return { name: found?.name ?? model, icon: found ? makerOf(found) : null, local: true };
   }

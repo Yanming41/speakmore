@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { findLocale, LOCALES, LocalizedError, msg, problemOf, SYSTEM_LOCALE } from "../i18n/index.mjs";
 import { DEFAULT_SOURCE, DEFAULT_TRANSCRIBER, MODELS, SOURCES } from "../models/catalog.mjs";
 import { CLOUD_TRANSCRIBERS, cloudTranscriberOf } from "../server/asr/cloud/vendors.mjs";
@@ -65,6 +66,14 @@ export const RECENT_COUNTS = Object.freeze(["0", "1", "2", "3"]);
 export const DICTIONARY_HINTS = Object.freeze(["on", "off"]);
 /** 底稿纠错：off 不用；fix 只纠错；fix_clean 纠错并删口头禅（server/refine/anchor-prompt.mjs） */
 export const ANCHORS = Object.freeze(["off", "fix", "fix_clean"]);
+/** 3080 流式与预转写模式（和 Android 端一致） */
+export const STREAM_MODES = Object.freeze(["off", "hybrid_2pass", "qwen3_bhpr", "chunked_vad", "paraformer", "gemini_direct"]);
+/** 流式转写后的口语润色后端 */
+export const S2W_BACKENDS = Object.freeze(["gemini", "local_3080", "off"]);
+/** 说话换气停顿时后台分段预润色（本地模式长句提速） */
+export const LIVE_S2WS = Object.freeze(["on", "off"]);
+/** Gemini 润色是否顺便清理口癖语气词（默认关：只纠错字与英文，保留聊天原味） */
+export const GEMINI_CLEANS = Object.freeze(["off", "on"]);
 const THINKING_LEVELS = findProvider("gemini").thinkingLevels;
 const LANGUAGES = [SYSTEM_LOCALE, ...LOCALES.map(({ id }) => id)];
 
@@ -198,6 +207,19 @@ export const SETTINGS = {
     },
     label: (value) => msg(`accelerations.${value}`),
   },
+  fallbackModel: {
+    // Gemini 主模型重试后仍然忙（503）时改用的备用模型；off = 不降级。只在原生链路里用，换了型号不用重启
+    env: "SPEAKMORE_FALLBACK_MODEL",
+    default: "gemini-3.5-flash-lite",
+    parse(value) {
+      const name = value.trim();
+      if (name.toLowerCase() === "off") return "off";
+      if (!CLOUD_MODEL_NAME.test(name))
+        throw new LocalizedError(msg("chat.badModelName", { model: JSON.stringify(name) }));
+      return name;
+    },
+    label: (value) => (value === "off" ? msg("fallbackModels.off") : value),
+  },
   micDevice: {
     // 录音用哪支麦克风：存浏览器给的 deviceId，空字符串 = 跟随系统默认。设备列表只有界面进程查得到，所以这里不列 choices
     env: "SPEAKMORE_MIC_DEVICE",
@@ -288,6 +310,61 @@ export const SETTINGS = {
     },
     label: (value) => msg(`anchors.${value}`),
   },
+  anchorUrl: {
+    // 远端底稿转写服务（到 /v1 为止，比如 http://100.65.155.48:8797/v1）；off = 只用本机 SenseVoice
+    env: "SPEAKMORE_ANCHOR_URL",
+    default: "off",
+    parse(value) {
+      const text = value.trim();
+      if (text.toLowerCase() === "off" || text === "") return "off";
+      return normalizeBaseUrl(text);
+    },
+    label: (value) => (value === "off" ? msg("anchorUrls.off") : msg("anchorUrls.on")),
+  },
+  streamMode: {
+    env: "SPEAKMORE_STREAM_MODE",
+    default: "off",
+    choices: STREAM_MODES,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!STREAM_MODES.includes(id)) throw oneOf(STREAM_MODES);
+      return id;
+    },
+    label: (value) => msg(`streamModes.${value}`),
+  },
+  s2wBackend: {
+    env: "SPEAKMORE_S2W_BACKEND",
+    default: "gemini",
+    choices: S2W_BACKENDS,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!S2W_BACKENDS.includes(id)) throw oneOf(S2W_BACKENDS);
+      return id;
+    },
+    label: (value) => msg(`s2wBackends.${value}`),
+  },
+  liveS2w: {
+    env: "SPEAKMORE_LIVE_S2W",
+    default: "on",
+    choices: LIVE_S2WS,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!LIVE_S2WS.includes(id)) throw oneOf(LIVE_S2WS);
+      return id;
+    },
+    label: (value) => msg(`liveS2ws.${value}`),
+  },
+  geminiClean: {
+    env: "SPEAKMORE_GEMINI_CLEAN",
+    default: "off",
+    choices: GEMINI_CLEANS,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!GEMINI_CLEANS.includes(id)) throw oneOf(GEMINI_CLEANS);
+      return id;
+    },
+    label: (value) => msg(`geminiCleans.${value}`),
+  },
   shadowAsr: {
     // 影子转写：off，或者一个转写服务的地址（到 /v1 为止，OpenAI 那种 /audio/transcriptions）。
     // 原生链路整理完后把同一段录音交给它逐字转一遍，存下来和成品对比，不显示（app/service.mjs）
@@ -299,6 +376,45 @@ export const SETTINGS = {
       return normalizeBaseUrl(text);
     },
     label: (value) => (value === "off" ? msg("shadowAsrs.off") : msg("shadowAsrs.on")),
+  },
+  syncUrl: {
+    // 三端同步中心地址：off，或者 Hub 根地址（比如 http://100.65.155.48:8795）
+    env: "SPEAKMORE_SYNC_URL",
+    default: "off",
+    parse(value) {
+      const text = value.trim();
+      if (text.toLowerCase() === "off" || text === "") return "off";
+      return normalizeBaseUrl(text);
+    },
+    label: (value) => (value === "off" ? msg("syncUrls.off") : msg("syncUrls.on")),
+  },
+  vertexKeyFile: {
+    // Vertex AI 服务账号 JSON 文件路径（比如 ~/.speakmore/vertex-sa.json）；off 为不用文件，照旧用 key
+    env: "SPEAKMORE_VERTEX_KEY_FILE",
+    default: "off",
+    parse(value) {
+      const text = value.trim();
+      if (text.toLowerCase() === "off" || text === "") return "off";
+      return text;
+    },
+    label: (value) => (value === "off" ? msg("vertexKeyFiles.off") : msg("vertexKeyFiles.on")),
+  },
+  vertexLocation: {
+    // Vertex AI 区域（global 或具体区如 us-central1）
+    env: "GOOGLE_CLOUD_LOCATION",
+    default: "global",
+    parse(value) {
+      const text = value.trim();
+      if (!text) throw new LocalizedError(msg("settings.notText"));
+      return text;
+    },
+  },
+  syncToken: {
+    // 同步中心 Bearer 口令
+    env: "SPEAKMORE_SYNC_TOKEN",
+    default: "",
+    parse: (value) => value.trim(),
+    label: (value) => (value ? msg("syncTokens.set") : msg("syncTokens.empty")),
   },
   theme: {
     env: "SPEAKMORE_THEME",
@@ -468,4 +584,19 @@ const ROUTES = {
  */
 export function routeOf(settings, mode = settings.mode.value) {
   return ROUTES[mode](settings);
+}
+
+/** 展开设置里以 ~/ 开头的路径 */
+export function expandHomePath(value, home = homedir()) {
+  const text = String(value ?? "").trim();
+  if (text === "~") return home;
+  if (text.startsWith("~/") || text.startsWith("~\\")) return join(home, text.slice(2));
+  return text;
+}
+
+/** 读设置的 Vertex AI Service Account JSON 文件；off 或空返回 null，文件不存在或读失败照常抛错 */
+export function readVertexKeyFile(value, home = homedir()) {
+  const text = String(value ?? "").trim();
+  if (!text || text.toLowerCase() === "off") return null;
+  return readFileSync(expandHomePath(text, home), "utf8").trim();
 }

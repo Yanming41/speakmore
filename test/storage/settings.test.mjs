@@ -10,6 +10,7 @@ import {
   MODE_SETTINGS,
   overridingEnv,
   patchSettings,
+  readVertexKeyFile,
   resolveSettings,
   routeOf,
   SETTINGS,
@@ -46,6 +47,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     customUrl: { value: "", source: "default" },
     modelSource: { value: "cn", source: "default" },
     acceleration: { value: "auto", source: "default" },
+    fallbackModel: { value: "gemini-3.5-flash-lite", source: "default" },
     micDevice: { value: "", source: "default" },
     barHint: { value: "on", source: "default" },
     context: { value: "on", source: "default" },
@@ -54,7 +56,16 @@ test("没有文件也没有环境变量时全用默认值", () => {
     recentCount: { value: "0", source: "default" },
     dictionaryHint: { value: "on", source: "default" },
     anchor: { value: "off", source: "default" },
+    anchorUrl: { value: "off", source: "default" },
+    streamMode: { value: "off", source: "default" },
+    s2wBackend: { value: "gemini", source: "default" },
+    liveS2w: { value: "on", source: "default" },
+    geminiClean: { value: "off", source: "default" },
     shadowAsr: { value: "off", source: "default" },
+    syncUrl: { value: "off", source: "default" },
+    vertexKeyFile: { value: "off", source: "default" },
+    vertexLocation: { value: "global", source: "default" },
+    syncToken: { value: "", source: "default" },
     theme: { value: "ink", source: "default" },
     language: { value: "system", source: "default" },
   });
@@ -324,4 +335,16 @@ test("识别链路的几项写错了拒绝保存，说能填什么；自定义�
   assert.throws(() => saveSetting(file, "customUrl", "api.example.com"), said(/https:\/\//));
   saveSetting(file, "customUrl", "https://x.example/v1");
   assert.equal(saveSetting(file, "customUrl", ""), "");
+});
+
+test("Vertex AI 设置：vertexKeyFile 默认 off，设路径可读文件；vertexLocation 默认 global，可改成具体区域", () => {
+  assert.equal(readVertexKeyFile("off"), null);
+  const keyPath = join(dir, "vertex-sa.json");
+  writeFileSync(keyPath, '{"type":"service_account"}\n');
+  saveSetting(file, "vertexKeyFile", keyPath);
+  saveSetting(file, "vertexLocation", "us-central1");
+  const resolved = resolveSettings({ file, env: {} });
+  assert.deepEqual(resolved.vertexKeyFile, { value: keyPath, source: "file" });
+  assert.deepEqual(resolved.vertexLocation, { value: "us-central1", source: "file" });
+  assert.equal(readVertexKeyFile(resolved.vertexKeyFile.value), '{"type":"service_account"}');
 });

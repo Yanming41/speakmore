@@ -75,3 +75,25 @@ test("没显示完时在最后说共有多少条、怎么看更多", () => {
 test("一条都没有时说一句怎么开始", () => {
   assert.match(renderHistory({ rows: [], total: 0 }, plain), /还没有听写记录/);
 });
+
+test("latency: true 时在条目下面列出逐环节毫秒耗时", () => {
+  const rows = [
+    row({
+      stages: [
+        { kind: "transcode", ms: 42 },
+        { kind: "asr_infer", model: "Qwen3-ASR 1.7B", ms: 587 },
+        {
+          purpose: "dictation",
+          provider: "gemini",
+          model: "gemini-3.8-flash",
+          inputTokens: 1000,
+          costUsd: 0.002,
+          latencyMs: 1300,
+        },
+        { kind: "paste", ms: 310 },
+      ],
+    }),
+  ];
+  const text = renderHistory({ rows, total: 1 }, { ...plain, latency: true });
+  assert.match(text, /转码 42ms · Qwen3-ASR 1\.7B 587ms · gemini-3\.8-flash 1300ms · 贴字 310ms/);
+});

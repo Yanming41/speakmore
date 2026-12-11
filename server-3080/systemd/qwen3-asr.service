@@ -1,0 +1,13 @@
+[Unit]
+Description=SpeakMore Multi-Engine Streaming ASR + Local S2W Server (:8797)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.gpu/work/speakmore_qwen_asr
+ExecStart=%h/venvs/qwen_asr/bin/python -u %h/.gpu/work/speakmore_qwen_asr/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

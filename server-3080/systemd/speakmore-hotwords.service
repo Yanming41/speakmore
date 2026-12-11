@@ -1,0 +1,7 @@
+[Unit]
+Description=SpeakMore Weekly Sogou + rime-ice Hotwords Refresh
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.gpu/work/speakmore_hub
+ExecStart=%h/venvs/qwen_asr/bin/python -u %h/.gpu/work/speakmore_hub/update_hotwords.py

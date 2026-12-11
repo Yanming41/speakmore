@@ -1,0 +1,13 @@
+[Unit]
+Description=SpeakMore 3-Platform Sync & Rime Dictionary Hub (:8795)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.gpu/work/speakmore_hub
+ExecStart=%h/venvs/qwen_asr/bin/python -u %h/.gpu/work/speakmore_hub/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

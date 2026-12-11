@@ -39,7 +39,9 @@ export function createMeter({ provider, log, onCall }) {
       log.warn("usage_missing", { purpose, audio_id: audioId, provider: provider.id });
       return reply;
     }
-    const { usage } = reply;
+    const { usage, failures } = reply;
+    const failedMs = (failures ?? []).reduce((sum, item) => sum + item.latencyMs, 0);
+    const succeededLatencyMs = Math.max(0, latencyMs - failedMs);
     // 只记数，不记成品：成品是用户说的话
     log.info("model_call", {
       purpose,
@@ -51,14 +53,41 @@ export function createMeter({ provider, log, onCall }) {
       output_tokens: usage.outputTokens,
       thinking_tokens: usage.thinkingTokens,
       cost_usd: usage.costUsd,
-      latency_ms: latencyMs,
+      latency_ms: succeededLatencyMs,
     });
-    try {
-      onCall({ purpose, audioId, provider: provider.id, ...usage, latencyMs, createdAt: new Date().toISOString() });
-    } catch (error) {
-      // 账没记上只是少一笔统计，不能因此把用户的这句话丢掉
-      log.error("model_call_not_recorded", { audio_id: audioId, error: String(error?.stack ?? error) });
+    const record = (entry) => {
+      try {
+        onCall(entry);
+      } catch (error) {
+        // 账没记上只是少一笔统计，不能因此把用户的这句话丢掉
+        log.error("model_call_not_recorded", { audio_id: audioId, error: String(error?.stack ?? error) });
+      }
+    };
+    const at = new Date().toISOString();
+    for (const failed of failures ?? []) {
+      record({
+        purpose,
+        audioId,
+        provider: provider.id,
+        model: failed.model,
+        inputTokens: 0,
+        audioTokens: 0,
+        cachedTokens: 0,
+        outputTokens: 0,
+        thinkingTokens: 0,
+        costUsd: 0,
+        latencyMs: failed.latencyMs,
+        createdAt: at,
+      });
     }
+    record({
+      purpose,
+      audioId,
+      provider: provider.id,
+      ...usage,
+      latencyMs: succeededLatencyMs,
+      createdAt: at,
+    });
     return reply;
   };
 }

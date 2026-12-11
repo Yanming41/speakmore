@@ -1,0 +1,379 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 395e00e..18cafc0 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -70,7 +70,7 @@ android {
+         debug {
+             applicationIdSuffix = ".debug"
+ 
+-            resValue("string", "trime_app_name", "@string/app_name_debug")
++            resValue("string", "trime_app_name", "SpeakMore 同文")
+         }
+         all {
+             // remove META-INF/version-control-info.textproto
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index d0298d6..52f2365 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -11,10 +11,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <uses-permission android:name="android.permission.VIBRATE" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++    <uses-permission android:name="android.permission.RECORD_AUDIO" />
++    <uses-permission android:name="android.permission.INTERNET" />
+ 
+     <application
+         android:name="com.osfans.trime.TrimeApplication"
+         android:allowBackup="true"
++        android:usesCleartextTraffic="true"
+         android:icon="@mipmap/ic_app_icon"
+         android:label="@string/trime_app_name"
+         android:roundIcon="@mipmap/ic_app_icon_round"
+@@ -83,6 +86,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
+             android:theme="@style/Theme.DialogTheme"
+             android:windowSoftInputMode="stateAlwaysVisible|adjustPan" />
+ 
++        <activity
++            android:name=".speakmore.SpeakMoreSettingsActivity"
++            android:exported="true"
++            android:label="SpeakMore 语音设置"
++            android:parentActivityName=".ui.main.MainActivity" />
++
+         <!-- Using an activity alias to disable/enable the app icon in the launcher -->
+         <activity-alias
+             android:name="com.osfans.trime.MainLauncherAlias"
+diff --git a/app/src/main/java/com/osfans/trime/data/theme/ThemePrefs.kt b/app/src/main/java/com/osfans/trime/data/theme/ThemePrefs.kt
+index f14bca5..2115fa0 100644
+--- a/app/src/main/java/com/osfans/trime/data/theme/ThemePrefs.kt
++++ b/app/src/main/java/com/osfans/trime/data/theme/ThemePrefs.kt
+@@ -19,7 +19,7 @@ class ThemePrefs(
+         string(
+             R.string.selected_theme,
+             SELECTED_THEME,
+-            "trime",
++            "tongwenfeng.trime",
+             R.string.selected_theme_summary,
+         )
+ 
+diff --git a/app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt b/app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt
+index 4860737..3f885a5 100644
+--- a/app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt
++++ b/app/src/main/java/com/osfans/trime/ime/bar/InputBarDelegate.kt
+@@ -43,6 +43,9 @@ import com.osfans.trime.ime.keyboard.KeyboardWindow
+ import com.osfans.trime.ime.switches.SwitchOptionWindow
+ import com.osfans.trime.ime.window.BoardWindow
+ import com.osfans.trime.ime.window.BoardWindowManager
++import com.osfans.trime.speakmore.SpeakMoreBarState
++import com.osfans.trime.speakmore.SpeakMoreBarUi
++import com.osfans.trime.speakmore.SpeakMoreEngine
+ import com.osfans.trime.ui.main.ClipEditActivity
+ import com.osfans.trime.util.AppUtils
+ import kotlinx.coroutines.Job
+@@ -225,16 +228,49 @@ class InputBarDelegate : InputBroadcastReceiver {
+         )
+     }
+ 
++    private val speakMoreBarUi by lazy {
++        SpeakMoreBarUi(context)
++    }
++
++    private var speakMoreObserveJob: Job? = null
++
++    private fun renderSpeakMoreState(
++        animator: ViewAnimator,
++        state: SpeakMoreBarState,
++    ) {
++        if (state is SpeakMoreBarState.Hidden) {
++            animator.visibility = if (hideQuickBar) View.GONE else View.VISIBLE
++            switchUiByState(animator, barStateMachine.currentState)
++        } else {
++            animator.visibility = View.VISIBLE
++            speakMoreBarUi.render(state)
++            if (animator.displayedChild != 3) {
++                animator.displayedChild = 3
++            }
++        }
++    }
++
+     private fun switchUiByState(state: QuickBarStateMachine.State) {
++        switchUiByState(view, state)
++    }
++
++    private fun switchUiByState(
++        animator: ViewAnimator,
++        state: QuickBarStateMachine.State,
++    ) {
++        if (SpeakMoreEngine.barState.value !is SpeakMoreBarState.Hidden) {
++            if (animator.displayedChild != 3) animator.displayedChild = 3
++            return
++        }
+         val index = state.ordinal
+-        if (view.displayedChild == index) return
+-        val new = view.getChildAt(index)
++        if (animator.displayedChild == index) return
++        val new = animator.getChildAt(index)
+         if (new != tabUi.root) {
+             tabUi.setBackButtonOnClickListener { }
+             tabUi.setTitle("")
+             tabUi.removeExternal()
+         }
+-        view.displayedChild = index
++        animator.displayedChild = index
+     }
+ 
+     val view by lazy {
+@@ -255,10 +291,29 @@ class InputBarDelegate : InputBroadcastReceiver {
+             add(alwaysUi.root, lParams(matchParent, matchParent))
+             add(candidateUi.root, lParams(matchParent, matchParent))
+             add(tabUi.root, lParams(matchParent, matchParent))
++            add(speakMoreBarUi.root, lParams(matchParent, matchParent))
+ 
+             evalAlwaysUiState()
+             ClipboardHelper.addOnUpdateListener(onClipboardUpdateListener)
+             syncToolbarOptionStates()
++            addOnAttachStateChangeListener(
++                object : View.OnAttachStateChangeListener {
++                    override fun onViewAttachedToWindow(v: View) {
++                        speakMoreObserveJob?.cancel()
++                        speakMoreObserveJob =
++                            service.lifecycleScope.launch {
++                                SpeakMoreEngine.barState.collect { state ->
++                                    renderSpeakMoreState(this@apply, state)
++                                }
++                            }
++                    }
++
++                    override fun onViewDetachedFromWindow(v: View) {
++                        speakMoreObserveJob?.cancel()
++                        speakMoreObserveJob = null
++                    }
++                },
++            )
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt b/app/src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt
+index 6bba2fa..9092dd9 100644
+--- a/app/src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt
++++ b/app/src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt
+@@ -50,6 +50,7 @@ import com.osfans.trime.data.theme.ThemeManager
+ import com.osfans.trime.ime.composition.CandidatesView
+ import com.osfans.trime.ime.keyboard.InputFeedbackManager
+ import com.osfans.trime.receiver.RimeIntentReceiver
++import com.osfans.trime.speakmore.SpeakMoreEngine
+ import com.osfans.trime.util.any
+ import com.osfans.trime.util.findSectionFrom
+ import com.osfans.trime.util.forceShowSelf
+@@ -172,6 +173,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
+ 
+     override fun onCreate() {
+         rime = RimeDaemon.createSession(javaClass.name)
++        SpeakMoreEngine.attachService(this)
+         lifecycleScope.launch {
+             jobs.consumeEach { it.join() }
+         }
+@@ -301,6 +303,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
+     }
+ 
+     override fun onDestroy() {
++        SpeakMoreEngine.onServiceDestroy()
+         InputFeedbackManager.destroy()
+         inputView = null
+         recreateInputViewPrefs.forEach {
+@@ -428,6 +431,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
+         cursorUpdateIndex += 1
+         handleCursorUpdate(newSelStart, newSelEnd, candidatesStart, candidatesEnd, cursorUpdateIndex)
+         inputView?.updateSelection(newSelStart, newSelEnd)
++        val isComposing = (candidatesStart != candidatesEnd) || composingText.isNotEmpty()
++        SpeakMoreEngine.onSelectionChanged(isComposing)
+     }
+ 
+     private fun handleCursorUpdate(
+@@ -567,6 +572,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
+ 
+     override fun onFinishInputView(finishingInput: Boolean) {
+         Timber.d("onFinishInputView: finishingInput=$finishingInput")
++        SpeakMoreEngine.onFinishInputView()
+         decorLocationUpdated = false
+         inputView?.dismissCandidateActionMenu()
+         candidatesView?.dismissCandidateActionMenu()
+diff --git a/app/src/main/java/com/osfans/trime/ime/keyboard/CommonKeyboardActionListener.kt b/app/src/main/java/com/osfans/trime/ime/keyboard/CommonKeyboardActionListener.kt
+index 421b007..dce3c0b 100644
+--- a/app/src/main/java/com/osfans/trime/ime/keyboard/CommonKeyboardActionListener.kt
++++ b/app/src/main/java/com/osfans/trime/ime/keyboard/CommonKeyboardActionListener.kt
+@@ -29,6 +29,7 @@ import com.osfans.trime.ime.switches.SwitchOptionWindow
+ import com.osfans.trime.ime.symbol.LiquidData
+ import com.osfans.trime.ime.symbol.LiquidWindow
+ import com.osfans.trime.ime.window.BoardWindowManager
++import com.osfans.trime.speakmore.SpeakMoreEngine
+ import com.osfans.trime.ui.main.settings.ColorPickerDialog
+ import com.osfans.trime.ui.main.settings.SoundEffectPickerDialog
+ import com.osfans.trime.ui.main.settings.ThemePickerDialog
+@@ -111,12 +112,25 @@ class CommonKeyboardActionListener {
+     val listener by lazy {
+         object : KeyboardActionListener {
+             override fun onPress(keyEventCode: Int) {
++                if (keyEventCode != 0) {
++                    SpeakMoreEngine.dismissIdleStatusOnTyping()
++                }
+                 InputFeedbackManager.run {
+                     keyPressSound(keyEventCode)
+                     keyPressSpeak(keyEventCode)
+                 }
+             }
+ 
++            override fun onRelease(isFromLongPress: Boolean) {
++                if (isFromLongPress) {
++                    SpeakMoreEngine.finishHoldToTalk()
++                }
++            }
++
++            override fun onSpeakMoreHoldStart() {
++                SpeakMoreEngine.startHoldToTalk()
++            }
++
+             override fun onAction(action: KeyAction) {
+                 val text = action.getText(KeyboardSwitcher.currentKeyboard)
+                 val shouldHandle = when {
+@@ -140,7 +154,7 @@ class CommonKeyboardActionListener {
+                         KeyEvent.KEYCODE_SETTINGS -> handleSettings(action)
+                         KeyEvent.KEYCODE_PROG_RED -> showColorPicker()
+                         KeyEvent.KEYCODE_MENU -> showEnabledSchemaPicker()
+-                        KeyEvent.KEYCODE_VOICE_ASSIST -> switchToVoiceInputMethod()
++                        KeyEvent.KEYCODE_VOICE_ASSIST -> SpeakMoreEngine.toggleRecording()
+                         else -> handleDefaultKeyAction(action)
+                     }
+                 }
+@@ -191,6 +205,10 @@ class CommonKeyboardActionListener {
+                     "select_candidate" -> handleSelectCandidate(arg)
+                     "switch_hide_key_symbol" -> switchHideKeySymbol()
+                     "switch_hide_key_hint" -> switchHideKeyHint()
++                    "speakmore_hold" -> SpeakMoreEngine.startHoldToTalk()
++                    "speakmore_toggle" -> SpeakMoreEngine.toggleRecording()
++                    "speakmore_cancel" -> SpeakMoreEngine.cancelRecording()
++                    "speakmore_settings" -> SpeakMoreEngine.openSettings(context)
+                     else -> handleIntentAction(action.command, arg)
+                 }
+             }
+diff --git a/app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt b/app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt
+index 8723227..fceb0cf 100644
+--- a/app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt
++++ b/app/src/main/java/com/osfans/trime/ime/keyboard/KeyView.kt
+@@ -22,6 +22,7 @@ import com.osfans.trime.data.theme.FontManager
+ import com.osfans.trime.ime.core.TrimeInputMethodService
+ import com.osfans.trime.ime.popup.PopupAction
+ import com.osfans.trime.ime.popup.PopupDelegate
++import com.osfans.trime.speakmore.SpeakMoreSettings
+ import com.osfans.trime.util.sp
+ import splitties.dimensions.dp
+ import timber.log.Timber
+@@ -73,12 +74,17 @@ class KeyView(
+         boundsValid = true
+     }
+ 
++    private val isSpaceWithHoldSpeak =
++        key.getCode(KeyBehavior.CLICK) == KeyEvent.KEYCODE_SPACE &&
++            !key.hasAction(KeyBehavior.LONG_CLICK) &&
++            SpeakMoreSettings(context).holdSpaceToSpeak
++
+     init {
+         setWillNotDraw(false)
+         isRepeatable = key.click?.isRepeatable ?: false
+         isSlideCursor = key.click?.isSlideCursor ?: false
+         isSlideDelete = key.click?.isSlideDelete ?: false
+-        hasLongPress = key.hasAction(KeyBehavior.LONG_CLICK)
++        hasLongPress = key.hasAction(KeyBehavior.LONG_CLICK) || isSpaceWithHoldSpeak
+         hasDouble = key.hasAction(KeyBehavior.DOUBLE_CLICK)
+         hasLazyDouble = key.hasAction(KeyBehavior.LAZY_DOUBLE_CLICK)
+         hasPopup = key.popup.isNotEmpty()
+@@ -92,6 +98,7 @@ class KeyView(
+ 
+         onRelease = { behavior, isFromLongPress ->
+             Timber.d("KeyView release: label=${key.getLabel()}, behavior=$behavior, fromLongPress=$isFromLongPress")
++            keyboardActionListener.onRelease(isFromLongPress)
+             if (isFromLongPress) {
+                 if (hasPopup) {
+                     val triggerAction = PopupAction.TriggerAction(id)
+@@ -160,11 +167,21 @@ class KeyView(
+                 dismissPopupPreview()
+                 showPopupKeyboard()
+             } else if (hasLongPress) {
+-                key.getAction(KeyBehavior.LONG_CLICK)?.let {
+-                    processKeyAction(it, KeyBehavior.LONG_CLICK)
+-                    setPressedState(false)
+-                    dismissPopupPreview()
++                val longAction = key.getAction(KeyBehavior.LONG_CLICK)
++                when {
++                    longAction != null &&
++                        (longAction.code == KeyEvent.KEYCODE_VOICE_ASSIST || longAction.command == "speakmore_hold") -> {
++                        keyboardActionListener.onSpeakMoreHoldStart()
++                    }
++                    longAction != null -> {
++                        processKeyAction(longAction, KeyBehavior.LONG_CLICK)
++                    }
++                    isSpaceWithHoldSpeak -> {
++                        keyboardActionListener.onSpeakMoreHoldStart()
++                    }
+                 }
++                setPressedState(false)
++                dismissPopupPreview()
+             }
+         }
+ 
+diff --git a/app/src/main/java/com/osfans/trime/ime/keyboard/KeyboardActionListener.kt b/app/src/main/java/com/osfans/trime/ime/keyboard/KeyboardActionListener.kt
+index cc741ef..ca4f0b9 100644
+--- a/app/src/main/java/com/osfans/trime/ime/keyboard/KeyboardActionListener.kt
++++ b/app/src/main/java/com/osfans/trime/ime/keyboard/KeyboardActionListener.kt
+@@ -38,4 +38,8 @@ interface KeyboardActionListener {
+      * @param input the sequence of characters to be displayed.
+      */
+     fun onText(input: String)
++
++    fun onRelease(isFromLongPress: Boolean) {}
++
++    fun onSpeakMoreHoldStart() {}
+ }
+diff --git a/app/src/main/java/com/osfans/trime/ui/main/MainFragment.kt b/app/src/main/java/com/osfans/trime/ui/main/MainFragment.kt
+index 347872e..1444578 100644
+--- a/app/src/main/java/com/osfans/trime/ui/main/MainFragment.kt
++++ b/app/src/main/java/com/osfans/trime/ui/main/MainFragment.kt
+@@ -5,6 +5,7 @@
+ 
+ package com.osfans.trime.ui.main
+ 
++import android.content.Intent
+ import android.os.Bundle
+ import androidx.annotation.DrawableRes
+ import androidx.annotation.StringRes
+@@ -12,6 +13,7 @@ import androidx.fragment.app.activityViewModels
+ import androidx.navigation.fragment.findNavController
+ import androidx.preference.PreferenceGroup
+ import com.osfans.trime.R
++import com.osfans.trime.speakmore.SpeakMoreSettingsActivity
+ import com.osfans.trime.ui.common.PaddingPreferenceFragment
+ import com.osfans.trime.util.addCategory
+ import com.osfans.trime.util.addPreference
+@@ -60,6 +62,13 @@ class MainFragment : PaddingPreferenceFragment() {
+                 R.drawable.ic_baseline_snippet_folder_24,
+                 NavigationRoute.Profile,
+             )
++            addPreference(
++                "SpeakMore 语音识别设置",
++                summary = "Vertex AI · 3080 Qwen3-ASR · 三端词典同步",
++                icon = R.drawable.ic_baseline_settings_24,
++            ) {
++                startActivity(Intent(requireContext(), SpeakMoreSettingsActivity::class.java))
++            }
+             addCategory("") {
+                 isIconSpaceReserved = false
+                 addDestinationPreference(
+diff --git a/gradle.properties b/gradle.properties
+index 442d71b..9a65003 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -11,3 +11,5 @@ org.gradle.jvmargs=-Xmx4096M -XX:+HeapDumpOnOutOfMemoryError
+ 
+ # KSP2 https://github.com/google/ksp/blob/main/docs/ksp2.md
+ ksp.useKSP2=true
++org.gradle.java.home=C:/Program Files/Java/jdk-22
++buildABI=arm64-v8a,x86_64

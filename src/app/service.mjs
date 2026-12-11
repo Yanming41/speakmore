@@ -33,7 +33,9 @@ import { startServer, WS_PATH } from "../server/server.mjs";
  *   用来量 Gemini 被上下文带偏的情况有多常见。不在本机转：Mac 上不多装模型、不多占算力
  * @param {(record: object) => void} [options.onShadow] 一次影子转写的结果
  * @param {() => "off" | "fix" | "fix_clean"} [options.anchor] 底稿纠错开不开、哪一档（设置里的 anchor），整理时现读。
- *   开了以后，原生链路用本机的 SenseVoice 先出底稿（没下载时说一声、照常整理），见 refine/anchor-prompt.mjs
+ *   开了以后，优先调 anchorUrl 远端转写服务（如 3080 Qwen3-ASR），没配置或连不上时退回本机 SenseVoice，见 refine/anchor-prompt.mjs
+ * @param {() => string | null} [options.anchorUrl] 远端底稿转写服务地址（到 /v1 为止），不开是 null
+ * @param {() => string} [options.fallbackModel] Gemini 一直忙（503）时改用的备用模型，整理时现读，空 = 不降级
  * @param {(result: object) => void} [options.onAnchor] 一次底稿纠错改了哪几处（refiner.mjs 的 anchor.onResult）
  * @param {"auto" | "cpu"} [options.acceleration] 本地模型用不用显卡（设置里的 acceleration），换了调 setAcceleration
  * @param {typeof createModeRefiner} [options.createRefiner] 测试时换成假的
@@ -54,6 +56,9 @@ export async function startService({
   shadow = () => null,
   onShadow = () => {},
   anchor = () => "off",
+  anchorUrl = () => null,
+  fallbackModel = () => "",
+  vertexLocation = () => "global",
   onAnchor = () => {},
   acceleration: initialAcceleration = "auto",
   createRefiner = createModeRefiner,
@@ -170,7 +175,8 @@ export async function startService({
   async function runShadow(url, audio, { mimeType, audioId }, refined) {
     const startedAt = performance.now();
     try {
-      const wav = await encodeShadowWav(audio, mimeType);
+      const encoded = await encodeShadowWav(audio, mimeType);
+      const wav = Buffer.isBuffer(encoded) ? encoded : encoded.audio;
       // asr_remote 不写语言时，中英混说常被认成法语，所以写死中文
       const payload = await postAudio(`${url.replace(/\/+$/, "")}/audio/transcriptions`, {
         name: "影子转写服务",
@@ -215,11 +221,107 @@ export async function startService({
     return anchorTranscriber;
   }
 
+  function buildAnchorContext({ context, dictionary, recent }) {
+    const parts = [];
+    const terms = (dictionary ?? [])
+      .map((entry) => entry?.term)
+      .filter(Boolean)
+      .slice(0, 80);
+    if (terms.length) parts.push(`常用词：${terms.join("、")}`);
+    if (context?.window_title) parts.push(`窗口：${context.window_title}`);
+    if (context?.field?.before) parts.push(`光标前：${context.field.before.slice(-200)}`);
+    if (context?.screen_text) parts.push(`屏幕：${context.screen_text.slice(0, 400)}`);
+    if (recent?.length) parts.push(`前句：${recent.at(-1)}`);
+    const joined = parts.join("\n").trim();
+    return joined.length > 900 ? joined.slice(0, 900) : joined;
+  }
+
+  const stagesByAudio = new Map();
+  const pushStage = (audioId, stage) => {
+    if (!audioId) return;
+    let list = stagesByAudio.get(audioId);
+    if (!list) {
+      list = [];
+      stagesByAudio.set(audioId, list);
+    }
+    list.push(stage);
+  };
+
+  function recordAnchorCall(audioId, model, latencyMs) {
+    try {
+      onModelCall?.({
+        purpose: "dictation",
+        audioId,
+        provider: "local",
+        model,
+        inputTokens: 0,
+        audioTokens: 0,
+        cachedTokens: 0,
+        outputTokens: 0,
+        thinkingTokens: 0,
+        costUsd: 0,
+        latencyMs,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      log.error("model_call_not_recorded", { audio_id: audioId, error: String(error?.stack ?? error) });
+    }
+  }
+
   const anchorOptions = {
     mode: anchor,
-    async draft(audio, mimeType, { signal, audioId }) {
+    async draft(audio, mimeType, { signal, audioId, context, dictionary, recent }) {
+      if (audioId) stagesByAudio.delete(audioId);
+      const remote = anchorUrl();
+      if (remote) {
+        const startedAt = performance.now();
+        try {
+          const tWav0 = performance.now();
+          const encoded = await encodeShadowWav(audio, mimeType);
+          pushStage(audioId, { kind: "transcode", ms: Math.round(performance.now() - tWav0) });
+          const wav = Buffer.isBuffer(encoded) ? encoded : encoded.audio;
+          const ctxText = buildAnchorContext({ context, dictionary, recent });
+          const tHttp0 = performance.now();
+          const payload = await postAudio(`${remote.replace(/\/+$/, "")}/audio/transcriptions`, {
+            name: "远端底稿服务",
+            apiKey: "none",
+            wav,
+            fields: { language: "zh", ...(ctxText ? { context: ctxText } : {}) },
+            fetch,
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000),
+          });
+          const httpMs = Math.round(performance.now() - tHttp0);
+          const text = String(payload?.text ?? "");
+          const ms = Math.round(performance.now() - startedAt);
+          if (typeof payload?.infer_ms === "number") {
+            const serverMs = typeof payload.total_ms === "number" ? payload.total_ms : payload.infer_ms;
+            pushStage(audioId, { kind: "asr_net", model: "3080", ms: Math.max(0, httpMs - serverMs) });
+            pushStage(audioId, { kind: "asr_infer", model: "Qwen3-ASR 1.7B", ms: payload.infer_ms });
+          } else {
+            pushStage(audioId, { kind: "asr_infer", model: "3080 Qwen3-ASR", ms: httpMs });
+          }
+          log.info("anchor_remote_draft", { audio_id: audioId, chars: text.length, ms });
+          recordAnchorCall(audioId, "qwen3-asr-1.7b", ms);
+          return text;
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          if (audioId) stagesByAudio.delete(audioId);
+          log.warn("anchor_remote_failed", {
+            audio_id: audioId,
+            url: remote,
+            error: String(error?.message ?? error),
+          });
+          if (!models?.isInstalled(ANCHOR_MODEL)) throw error;
+        }
+      }
+      const tPcm0 = performance.now();
       const samples = await toSpeech(audio, mimeType);
+      pushStage(audioId, { kind: "transcode", ms: Math.round(performance.now() - tPcm0) });
+      const tAsr0 = performance.now();
       const { text } = await (await anchorReady()).transcribe(samples, { signal, audioId });
+      const asrMs = Math.round(performance.now() - tAsr0);
+      pushStage(audioId, { kind: "asr_infer", model: "SenseVoice", ms: asrMs });
+      recordAnchorCall(audioId, ANCHOR_MODEL, asrMs);
       return text;
     },
     onResult: onAnchor,
@@ -234,6 +336,8 @@ export async function startService({
       log,
       onCall: onModelCall,
       anchor: nextRoute.mode === "native" ? anchorOptions : null,
+      fallbackModel,
+      vertexLocation,
     });
 
   followRoute();
@@ -254,8 +358,8 @@ export async function startService({
       },
       /** 开口时先做的准备（Gemini 建提示词缓存）。还没有 key 时没什么可准备的 */
       async prepare() {
-        // 底稿纠错开着时顺手把本机模型装上，说完话就不用等它
-        if (route.mode === "native" && anchor() !== "off" && models?.isInstalled(ANCHOR_MODEL)) {
+        // 底稿纠错开着且没配远端服务时，顺手把本机模型装上，说完话就不用等它
+        if (route.mode === "native" && anchor() !== "off" && !anchorUrl() && models?.isInstalled(ANCHOR_MODEL)) {
           anchorReady().catch(() => {});
         }
         await refiner?.prepare?.();
@@ -279,6 +383,16 @@ export async function startService({
       if (!refiner?.learn) return null;
       return refiner.learn(edit, options);
     },
+
+    /** 3080 流式出底稿后走纯文本 Gemini 纠错（免上传音频，支持 clean=false 保原味语气） */
+    async polishDraftText(draft, options) {
+      if (!refiner?.polishDraftText) return { text: String(draft ?? "").trim(), applied: [], rejected: 0 };
+      return refiner.polishDraftText(draft, options);
+    },
+
+    buildAnchorContext,
+    pushStage,
+    recordAnchorCall,
 
     /** 正在走的路线 */
     get route() {
@@ -426,6 +540,13 @@ export async function startService({
     forgetKey({ missing: vendor = null } = {}) {
       refiner = null;
       missing = vendor;
+    },
+
+    /** 取走并清理这一次听写收集到的本地分环节耗时（转码、网络上传、GPU推理） */
+    takeStages(audioId) {
+      const found = stagesByAudio.get(audioId) ?? [];
+      stagesByAudio.delete(audioId);
+      return found;
     },
 
     async close() {

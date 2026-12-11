@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import {
   app,
@@ -34,18 +34,24 @@ import { openHistory } from "../storage/history.mjs";
 import { migrateLegacyData } from "../storage/legacy.mjs";
 import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } from "../storage/paths.mjs";
 import { findSnapshots, newTerms } from "../storage/rime.mjs";
+import { createStream3080Session, ping3080Health } from "../server/asr/stream-3080.mjs";
 import {
   ACCELERATIONS,
   ANCHORS,
   DICTIONARY_HINTS,
+  GEMINI_CLEANS,
   HOTKEY_IDS,
   hotkeyName,
+  LIVE_S2WS,
   overridingEnv,
   patchSettings,
   RECENT_COUNTS,
+  readVertexKeyFile,
   resolveSettings,
   routeOf,
+  S2W_BACKENDS,
   SCREEN_TEXT_LIMITS,
+  STREAM_MODES,
   saveSetting,
 } from "../storage/settings.mjs";
 import { toHex } from "../themes/color.mjs";
@@ -64,6 +70,7 @@ import { createModeSwitch } from "./modes.mjs";
 import { createRecentDictations } from "./recent-dictations.mjs";
 import { startService } from "./service.mjs";
 import { summarizeSetup, summaryAsText } from "./setup-state.mjs";
+import { createSyncClient } from "./sync.mjs";
 
 // 后台应用的主进程：两个窗口（悬浮条、主窗口）、菜单栏图标、原生小帮手、内置的听写服务，
 // 以及页面和命令行要它代办的事。窗口用什么颜色由主题定（src/themes），这里负责把它交给每个窗口。
@@ -107,13 +114,41 @@ const PROVIDER = keyVendorOf(ROUTE) ?? null;
 /** 思考档位只有 Gemini 有；别家用不上时是 null，状态里也不报 */
 const thinkingFor = (provider) => (provider?.thinkingLevels ? SETTINGS.thinking.value : null);
 const WINDOWS = process.platform === "win32";
-/** 模型页"上下文"能调的三项和各自的选项 */
+/** 模型页"上下文与流式引擎"能调的各项和各自选项 */
 const CONTEXT_OPTIONS = {
+  streamMode: STREAM_MODES,
+  s2wBackend: S2W_BACKENDS,
+  liveS2w: LIVE_S2WS,
+  geminiClean: GEMINI_CLEANS,
   screenText: SCREEN_TEXT_LIMITS,
   recentCount: RECENT_COUNTS,
   dictionaryHint: DICTIONARY_HINTS,
   anchor: ANCHORS,
 };
+const STREAM_PRESETS = {
+  "3080_gemini": {
+    streamMode: "hybrid_2pass",
+    s2wBackend: "gemini",
+    liveS2w: "on",
+    geminiClean: "off",
+    anchor: "fix",
+  },
+  "3080_local": {
+    streamMode: "hybrid_2pass",
+    s2wBackend: "local_3080",
+    liveS2w: "on",
+    geminiClean: "off",
+    anchor: "fix",
+  },
+  cloud_gemini: {
+    streamMode: "gemini_direct",
+    s2wBackend: "gemini",
+    liveS2w: "off",
+    geminiClean: "off",
+    anchor: "off",
+  },
+};
+const REALTIME_STREAM_MODES = new Set(["hybrid_2pass", "qwen3_bhpr", "chunked_vad", "paraformer"]);
 /**
  * 菜单栏图标：印章上的五道声波。macOS 上文件名带 Template，系统按菜单栏的深浅反色，@2x 那张由系统自己挑；
  * Windows 的通知区域不会反色，用带颜色的应用图标，.ico 里各个尺寸都有（scripts/build/make-icon.sh）
@@ -237,6 +272,19 @@ async function main() {
   const startedAt = new Date().toISOString();
   const history = openHistory(PATHS.historyDb);
   const dictionary = openDictionary(PATHS.dictionaryFile);
+  const syncClient = createSyncClient({
+    device: process.platform === "darwin" ? "mac" : "windows",
+    history,
+    dictionary,
+    recordingsDir: PATHS.recordingsDir,
+    stateFile: join(dirname(PATHS.historyDb), "sync-state.json"),
+    getConfig: () => {
+      const s = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+      return { url: s.syncUrl.value, token: s.syncToken.value };
+    },
+    log,
+    onDictionaryMerged: () => hubWindow?.webContents.send("dictionary:changed"),
+  });
   // 前几次听写的成品，下一次听写时一起交给模型（改过的记成改后的）
   const recentDictations = createRecentDictations();
   // 模型广场上的标价、推荐组合的月成本：各家的价目模块启动时加载一次
@@ -281,7 +329,16 @@ async function main() {
           const value = resolveSettings({ file: PATHS.settingsFile, env: process.env }).shadowAsr.value;
           return value === "off" ? null : value;
         },
-        anchor: () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).anchor.value,
+        anchor: () => {
+          const s = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+          return s.streamMode.value === "gemini_direct" ? "off" : s.anchor.value;
+        },
+        anchorUrl: () => {
+          const value = resolveSettings({ file: PATHS.settingsFile, env: process.env }).anchorUrl.value;
+          return value === "off" ? null : value;
+        },
+        fallbackModel: () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).fallbackModel.value,
+        vertexLocation: () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).vertexLocation.value,
         onAnchor: ({ applied }) => {
           if (applied.length === 0) return;
           const changes = applied
@@ -308,12 +365,19 @@ async function main() {
       });
   const serverUrl = EXTERNAL_SERVER_URL ?? service.url;
   const e2e = process.env.SPEAKMORE_E2E_OUT ? await import("./e2e.mjs") : null;
+  if (!e2e) syncClient.start();
 
   const keys = createKeyManager({
     service,
     provider: PROVIDER,
     keyStores,
     env: process.env,
+    fileKeyFor: (id) =>
+      id === "gemini"
+        ? readVertexKeyFile(resolveSettings({ file: PATHS.settingsFile, env: process.env }).vertexKeyFile.value)
+        : null,
+    hasFileKey: (id) =>
+      id === "gemini" && resolveSettings({ file: PATHS.settingsFile, env: process.env }).vertexKeyFile.value !== "off",
     log,
     onChange: () => setupChanged(),
     // 给不是正在用的那一家存 key 时拿哪条路线验证，由模式那一层说
@@ -573,10 +637,21 @@ async function main() {
     readField: (options) => helper.field(options),
     onEdited: (edit) => {
       recentDictations.edited(edit);
+      saveEdited(edit);
       learnFromEdit(edit);
     },
     log,
   });
+
+  // 改后的文字存进历史，方便事后对照"贴的"和"改成的"；存不进去不影响学词
+  function saveEdited({ audioId, edited }) {
+    try {
+      if (!history.setEdited(audioId, edited)) log.info("edited_not_saved", { audio_id: audioId, why: "no_record" });
+      else syncClient.trigger();
+    } catch (error) {
+      log.warn("edited_save_failed", { audio_id: audioId, error: String(error?.message ?? error) });
+    }
+  }
 
   async function learnFromEdit({ audioId, inserted, edited, reason }) {
     let words;
@@ -608,6 +683,7 @@ async function main() {
     if (added.length === 0) return;
     notify(msg("dictionary.learned", { words: added.join("、") }));
     hubWindow?.webContents.send("dictionary:changed");
+    syncClient.trigger();
   }
 
   /**
@@ -866,7 +942,15 @@ async function main() {
   // 条由谁画：页面加载完自己来问一次。小帮手常常比页面先起来，那时发的 bar:native 页面还没在听，会丢
   handle("bar:native-get", () => helperDrawsBar);
   handle("dictation:deliver", async (_event, payload) => {
+    const startedPaste = performance.now();
     const result = await delivery.completed(payload);
+    const pasteMs = Math.round(performance.now() - startedPaste);
+    try {
+      const preStages = service?.takeStages?.(payload.audioId) ?? [];
+      history.setStages(payload.audioId, [...preStages, { kind: "paste", ms: pasteMs }]);
+    } catch (error) {
+      log.warn("stage_timings_save_failed", { audio_id: payload.audioId, error: String(error) });
+    }
     // 只记长度：成品是用户说的话，不进日志
     log.info("delivered", { audio_id: payload.audioId, text_length: payload.text.length, notice: result.notice });
     // 贴成了才跟：贴不进去时文字在剪贴板里，框里没有可比的
@@ -876,28 +960,170 @@ async function main() {
       editTracker.track({ audioId: payload.audioId, inserted: payload.text });
     }
     historyChanged();
+    syncClient.trigger();
     e2e?.onFinished({ delivered: payload.text, notice: result.notice });
     return result;
   });
+  const activeStreams = new Map();
+  handle("stream:start", async (_event, audioId) => {
+    const settings = currentSettings();
+    const mode = settings.streamMode.value;
+    const anchorUrl = settings.anchorUrl.value;
+    if (!REALTIME_STREAM_MODES.has(mode) || !anchorUrl || anchorUrl === "off") {
+      return { active: false };
+    }
+    const dict = settings.dictionaryHint.value === "on" ? dictionary.forPrompt() : null;
+    const recentCount = Number(settings.recentCount.value);
+    const recent = recentCount > 0 ? recentDictations.list().slice(-recentCount) : null;
+    const contextPromise = captureContext(audioId).catch(() => null);
+    const earlyContext = await Promise.race([
+      contextPromise,
+      new Promise((resolve) => setTimeout(() => resolve(null), 350)),
+    ]);
+    const anchorCtx = service?.buildAnchorContext?.(earlyContext, dict) ?? "";
+    const session = createStream3080Session({
+      baseUrl: anchorUrl,
+      engine: mode,
+      context: anchorCtx,
+      app: earlyContext?.app ?? "",
+      title: earlyContext?.window ?? "",
+      liveS2w: settings.liveS2w.value === "on",
+    });
+    const ok = await session.start();
+    if (!ok) {
+      log.warn("stream_3080_start_failed", { audio_id: audioId, mode, url: anchorUrl });
+      return { active: false };
+    }
+    activeStreams.set(audioId, {
+      session,
+      mode,
+      contextPromise,
+      dict,
+      recent,
+      s2wBackend: settings.s2wBackend.value,
+      geminiClean: settings.geminiClean.value === "on",
+      startedAt: performance.now(),
+    });
+    log.info("stream_3080_started", { audio_id: audioId, mode, s2w_backend: settings.s2wBackend.value });
+    return { active: true, mode };
+  });
+  handle("stream:pcm", async (_event, audioId, pcmBuffer) => {
+    const entry = activeStreams.get(audioId);
+    if (!entry) return { liveText: "", revisionsCount: 0, failed: true };
+    const buf = Buffer.isBuffer(pcmBuffer) ? pcmBuffer : Buffer.from(pcmBuffer);
+    return entry.session.pushPcm(buf);
+  });
+  handle("stream:cancel", (_event, audioId) => {
+    const entry = activeStreams.get(audioId);
+    if (entry) {
+      entry.session.cancel();
+      activeStreams.delete(audioId);
+    }
+  });
+  handle("stream:finish", async (_event, audioId, tailPcm) => {
+    const entry = activeStreams.get(audioId);
+    activeStreams.delete(audioId);
+    if (!entry) return { fallback: true };
+    const tailBuf = tailPcm ? (Buffer.isBuffer(tailPcm) ? tailPcm : Buffer.from(tailPcm)) : Buffer.alloc(0);
+    const localS2wMode = entry.s2wBackend === "local_3080" ? "local" : "off";
+    const res = await entry.session.finish(tailBuf, { s2wMode: localS2wMode });
+    if (!res || !res.draftText) {
+      log.warn("stream_3080_finish_fallback", { audio_id: audioId, mode: entry.mode });
+      return { fallback: true };
+    }
+    service?.pushStage?.(audioId, {
+      kind: "anchor_asr",
+      ms: res.tailAsrMs,
+      mode: entry.mode,
+      engine: res.engine,
+      revisions: res.revisionsCount,
+      steps: res.stepsCount,
+    });
+    service?.recordAnchorCall?.({
+      audioId,
+      mode: entry.mode,
+      draft: res.draftText,
+      ms: res.totalFinishMs,
+      source: "remote_stream",
+    });
+    let finalText = res.draftText;
+    if (entry.s2wBackend === "local_3080") {
+      finalText = res.refinedText || res.draftText;
+      service?.pushStage?.(audioId, { kind: "local_s2w", ms: res.s2wMs });
+    } else if (entry.s2wBackend === "gemini" && service?.polishDraftText) {
+      const ctx = await entry.contextPromise;
+      const tPolish = performance.now();
+      try {
+        const polished = await service.polishDraftText(res.draftText, {
+          clean: entry.geminiClean,
+          audioId,
+          context: ctx,
+          dictionary: entry.dict,
+          recent: entry.recent,
+        });
+        const polishMs = Math.round(performance.now() - tPolish);
+        finalText = polished.text || res.draftText;
+        service?.pushStage?.(audioId, {
+          kind: "gemini_polish",
+          ms: polishMs,
+          clean: entry.geminiClean,
+          applied: polished.applied?.length ?? 0,
+        });
+        if (polished.applied?.length > 0) {
+          const changes = polished.applied
+            .map(({ from, to }) => `${from} → ${to === "" ? msg("anchorNotice.removed") : to}`)
+            .join("；");
+          setTimeout(() => notify(msg("anchorNotice.applied", { count: polished.applied.length, changes })), 600);
+        }
+      } catch (error) {
+        log.warn("stream_gemini_polish_failed", { audio_id: audioId, error: String(error) });
+        finalText = res.draftText;
+      }
+    }
+    log.info("stream_3080_finished", {
+      audio_id: audioId,
+      mode: entry.mode,
+      s2w_backend: entry.s2wBackend,
+      tail_asr_ms: res.tailAsrMs,
+      s2w_ms: res.s2wMs,
+      revisions: res.revisionsCount,
+    });
+    return {
+      fallback: false,
+      text: finalText,
+      draft: res.draftText,
+      mode: entry.mode,
+      s2wBackend: entry.s2wBackend,
+      revisionsCount: res.revisionsCount,
+    };
+  });
+
   handle("dictation:failed", (_event, payload) => {
     delivery.failed(payload);
     log.warn("dictation_failed", { audio_id: payload.audioId, error: payload.error });
     historyChanged();
+    syncClient.trigger();
     e2e?.onFinished({ failed: payload.error });
   });
-  handle("history:list", () => history.list());
+  handle("history:list", () => history.list({ withStages: true }));
   handle("dictionary:list", () => dictionary.list());
   handle("dictionary:add", (_event, term, heard) => {
     if (!Array.isArray(heard) || heard.some((h) => typeof h !== "string")) throw new TypeError("heard 要是一组文字");
-    return dictionary.add(term, { heard, source: "manual" });
+    const r = dictionary.add(term, { heard, source: "manual" });
+    syncClient.trigger();
+    return r;
   });
   handle("dictionary:remove", (_event, term) => {
     if (typeof term !== "string") throw new TypeError("要删的词不是文字");
-    return dictionary.remove(term);
+    const r = dictionary.remove(term);
+    syncClient.trigger();
+    return r;
   });
   handle("dictionary:import", (_event, text) => {
     if (typeof text !== "string") throw new TypeError("导入的内容不是文字");
-    return dictionary.importCsv(text);
+    const r = dictionary.importCsv(text);
+    syncClient.trigger();
+    return r;
   });
   handle("usage:report", () => usageReport(history, { now: new Date() }));
   handle("insights:get", () => insights(history.dictations(), { now: new Date() }));
@@ -926,6 +1152,10 @@ async function main() {
           { value: currentSettings()[name].value, choices },
         ]),
       ),
+      streamUrls: {
+        anchorUrl: currentSettings().anchorUrl.value,
+        syncUrl: currentSettings().syncUrl.value,
+      },
       language: { value: languageSetting, locale },
       // 开机启动登记的是"这个应用"；从终端启动时登记上去的会是 Electron 本身，所以只在装成应用后开放
       openAtLogin: {
@@ -973,6 +1203,7 @@ async function main() {
         route: routeOrProblem(settings, preset.mode, preset.settings),
       })),
       at: estimateTime(new Date()),
+      anchor: { mode: settings.anchor.value, url: settings.anchorUrl.value },
     });
   }
 
@@ -1149,7 +1380,7 @@ async function main() {
     const variable = overridingEnv("acceleration", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
   });
-  // 模型页"上下文"那三项：存下来就行，下一次听写时现读
+  // 模型页"上下文与流式引擎"各项：存下来就行，下一次听写时现读
   handle("setup:set-context-option", (_event, name, wanted) => {
     if (!Object.hasOwn(CONTEXT_OPTIONS, name)) throw new Error(`not a context option: ${name}`);
     saveSetting(PATHS.settingsFile, name, wanted);
@@ -1157,6 +1388,54 @@ async function main() {
     setupChanged();
     const variable = overridingEnv(name, process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
+  handle("setup:apply-stream-preset", (_event, presetId) => {
+    const preset = Object.hasOwn(STREAM_PRESETS, presetId) ? STREAM_PRESETS[presetId] : null;
+    if (!preset) throw new Error(`unknown stream preset: ${presetId}`);
+    for (const [k, v] of Object.entries(preset)) saveSetting(PATHS.settingsFile, k, v);
+    log.info("stream_preset_applied", { preset: presetId });
+    setupChanged();
+    return { ok: true, preset: presetId };
+  });
+  handle("setup:ping-3080", async () => {
+    const anchorUrl = currentSettings().anchorUrl.value;
+    if (!anchorUrl || anchorUrl === "off") return { ok: false, error: "anchorUrl is off" };
+    return ping3080Health(anchorUrl);
+  });
+  handle("setup:set-stream-urls", (_event, payload = {}) => {
+    if (typeof payload.anchorUrl === "string") {
+      const v = payload.anchorUrl.trim() || "off";
+      saveSetting(PATHS.settingsFile, "anchorUrl", v);
+    }
+    if (typeof payload.syncUrl === "string") {
+      const v = payload.syncUrl.trim() || "off";
+      saveSetting(PATHS.settingsFile, "syncUrl", v);
+    }
+    log.info("stream_urls_changed", {
+      anchor_url: currentSettings().anchorUrl.value,
+      sync_url: currentSettings().syncUrl.value,
+    });
+    setupChanged();
+    return { ok: true };
+  });
+  handle("setup:sync-rime-now", async () => {
+    const script = join(import.meta.dirname, "../../scripts/sync_rime_hub.py");
+    if (!existsSync(script)) return { ok: false, error: "sync_rime_hub.py not found" };
+    const pyCandidates = WINDOWS ? ["python", "py"] : ["/opt/homebrew/bin/python3", "/usr/bin/python3", "python3"];
+    const py = pyCandidates.find((c) => !c.startsWith("/") || existsSync(c)) ?? "python3";
+    return new Promise((resolve) => {
+      execFile(py, [script], { timeout: 90_000, windowsHide: true }, (error, stdout, stderr) => {
+        const out = String(stdout ?? "").trim();
+        const err = String(stderr ?? "").trim();
+        if (error) {
+          log.warn("rime_sync_failed", { error: error.message });
+          resolve({ ok: false, error: err || error.message, output: out });
+          return;
+        }
+        log.info("rime_sync_done", { lines: out.split(/\r?\n/).length });
+        resolve({ ok: true, output: out.split(/\r?\n/).slice(-2).join(" · ") || "ok" });
+      });
+    });
   });
   // 悬浮条上方的操作提示开不开：存下来，开着的悬浮条当场跟着变
   handle("setup:set-bar-hint", (_event, wanted) => {

@@ -661,11 +661,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+.entry-body {
+  min-width: 0;
+}
+
 .entry-text {
   max-width: 48rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.entry-latency {
+  margin: 0.25rem 0 0;
+  font-size: var(--text-micro);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 失败了、没声音的：一句灰字说明 */

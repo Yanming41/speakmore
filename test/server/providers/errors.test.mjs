@@ -73,3 +73,23 @@ test("留着原始报错的调用栈（抹掉 key）给日志：适配器自己�
   assert.match(described.origin, /errors\.test\.mjs/);
   assert.doesNotMatch(described.origin, /SECRET/);
 });
+
+test("Service Account JSON 与 vertex: key 报错时同样抹掉私钥与关键字段", () => {
+  const sa = JSON.stringify({
+    type: "service_account",
+    project_id: "demo",
+    private_key_id: "KEY_ID_SECRET",
+    private_key: "PRIVATE_KEY_SECRET\nLINE2",
+    client_email: "sa@demo.iam.gserviceaccount.com",
+  });
+  const described = toModelError(new Error("failed using PRIVATE_KEY_SECRET\\nLINE2 KEY_ID_SECRET"), {
+    provider: OpenAI,
+    apiKey: sa,
+  });
+  assert.doesNotMatch(described.detail + zh.text(described.problem), /PRIVATE_KEY_SECRET|KEY_ID_SECRET/);
+  const vertex = toModelError(new Error("bad AQ.VERTEX_SECRET"), {
+    provider: OpenAI,
+    apiKey: "vertex:AQ.VERTEX_SECRET",
+  });
+  assert.doesNotMatch(vertex.detail, /VERTEX_SECRET/);
+});

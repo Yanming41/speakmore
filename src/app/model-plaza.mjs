@@ -232,7 +232,27 @@ function monthlyOf(route, { costOf }, at) {
  *   各带着按设置换上它那几项之后的路线；拼不出来的写成 { problem }
  * @param {Date} options.at 估月成本按哪一刻的价（usage/estimate.mjs 的 estimateTime）
  */
-export function describePlaza({ mode, chosen, keys, status, chip, freeBytes, prices, routes, presets, at }) {
+export function describePlaza({
+  mode,
+  chosen,
+  keys,
+  status,
+  chip,
+  freeBytes,
+  prices,
+  routes,
+  presets,
+  at,
+  anchor = { mode: "off", url: "off" },
+}) {
+  const ways = Object.fromEntries(Object.entries(routes).map(([id, route]) => [id, wayOf(route, { keys, status })]));
+  if (anchor?.mode && anchor.mode !== "off" && ways.native && !ways.native.problem) {
+    const hasRemote = Boolean(anchor.url && anchor.url !== "off");
+    const draftHop = hasRemote
+      ? { role: "transcribe", platform: "custom", maker: "qwen", name: "3080 Qwen3-ASR 1.7B" }
+      : transcribeHop("sensevoice-small-q8");
+    ways.native = { ...ways.native, anchorMode: anchor.mode, hops: [draftHop, ...ways.native.hops] };
+  }
   const platforms = VENDORS.map(({ id, name, keyEnv, keyPage }) => ({
     id,
     name,
@@ -247,7 +267,7 @@ export function describePlaza({ mode, chosen, keys, status, chip, freeBytes, pri
   return {
     mode,
     chosen,
-    ways: Object.fromEntries(Object.entries(routes).map(([id, route]) => [id, wayOf(route, { keys, status })])),
+    ways,
     presets: presets.map(({ preset, route }) => ({
       id: preset.id,
       mode: preset.mode,

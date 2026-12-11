@@ -49,3 +49,47 @@ export function formatUsd(usd) {
  * @param {(key: string, params: object) => string} t 界面语言的翻译函数
  */
 export const formatSeconds = (ms, t) => t("units.seconds", { value: (ms / 1000).toFixed(1) });
+
+const formatPreciseMs = (ms) => `${Math.round(ms)}ms`;
+
+function stageLabel(stage, t) {
+  if (stage.kind === "transcode") return t("history.stageTranscode");
+  if (stage.kind === "asr_net") return t("history.stageNet");
+  if (stage.kind === "asr_infer") return stage.model || "ASR";
+  if (stage.kind === "paste") return t("history.stagePaste");
+  if (stage.provider === "local") {
+    if (stage.model === "qwen3-asr-1.7b") return "3080 Qwen3-ASR";
+    if (stage.model === "sensevoice-small-q8") return "SenseVoice";
+  }
+  if (stage.purpose === "learn") return `${t("history.stageLearn")} ${stage.model}`;
+  return stage.model;
+}
+
+const isRetriedStage = (stage) =>
+  !stage.kind && stage.provider !== "local" && stage.inputTokens === 0 && stage.costUsd === 0;
+
+/**
+ * 一次听写各环节精准延迟分解（不堆总耗时，每一跳独立毫秒精确展示）：
+ * 例：转码 42ms · 3080传输 185ms · Qwen3-ASR 1.7B 587ms · gemini-3.8-flash 2276ms · 贴字 366ms
+ * @param {Array<object>} stages
+ * @param {(key: string, params?: object) => string} t
+ */
+export function formatLatencyBreakdown(stages, t) {
+  if (!Array.isArray(stages) || stages.length === 0) return "";
+  return stages
+    .map((stage) => {
+      const ms = stage.ms ?? stage.latencyMs ?? 0;
+      const text = `${stageLabel(stage, t)} ${formatPreciseMs(ms)}`;
+      return isRetriedStage(stage) ? `${text} (${t("history.stageRetried")})` : text;
+    })
+    .join(" · ");
+}
+
+/** 历史详情悬停提示里的逐环节明细（与列表每跳对应） */
+export function formatStageLines(stages, t) {
+  return (stages ?? []).map((stage) => {
+    const ms = stage.ms ?? stage.latencyMs ?? 0;
+    const text = `${stageLabel(stage, t)}: ${formatPreciseMs(ms)}`;
+    return isRetriedStage(stage) ? `${text} (${t("history.stageRetried")})` : text;
+  });
+}

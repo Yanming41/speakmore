@@ -1,8 +1,14 @@
-import { formatSeconds, formatTokens, formatUsd } from "../../usage/format.mjs";
+import {
+  formatLatencyBreakdown,
+  formatSeconds,
+  formatStageLines,
+  formatTokens,
+  formatUsd,
+} from "../../usage/format.mjs";
 import { keycapOf, t } from "../shared/i18n.mjs";
 
 // 历史记录：按天分组（今天、昨天、再往前写日期），一行一条，鼠标移上去才出现复制和详情。
-// 和原版一样一行只有时间和文字；我们多出来的录音时长、模型用时和花费放在详情的悬停提示里。
+// 延迟分解行放在正下方；更细的 token 与学词用时放在详情的悬停提示里。
 
 const $ = (id) => document.getElementById(id);
 
@@ -33,12 +39,13 @@ function formatDuration(seconds) {
     : t("units.minutesSeconds", { minutes: Math.floor(whole / 60), seconds: whole % 60 });
 }
 
-/** 详情：录音多长、等了模型多久、花了多少，token 细节 */
+/** 详情：录音多长、等了模型多久、逐环节延迟、花了多少，token 细节 */
 function detailsOf(row) {
   const lines = [t("history.recording", { duration: formatDuration(row.duration) })];
   if (row.usage) {
     const cost = row.usage.costUsd === null ? t("history.unpriced") : formatUsd(row.usage.costUsd);
     lines.push(t("history.model", { latency: formatSeconds(row.usage.latencyMs, t), cost }));
+    for (const line of formatStageLines(row.stages, t)) lines.push(line);
     const tokens = { input: formatTokens(row.usage.inputTokens), output: formatTokens(row.usage.outputTokens) };
     lines.push(
       row.usage.calls > 1
@@ -88,6 +95,13 @@ export function createHistory() {
           copy.title = t("history.copy");
         }, 1500);
       });
+    }
+
+    const latency = node.querySelector(".entry-latency");
+    if (latency) {
+      const summary = formatLatencyBreakdown(row.stages, t);
+      latency.hidden = summary === "";
+      latency.textContent = summary;
     }
 
     const details = node.querySelector(".details");

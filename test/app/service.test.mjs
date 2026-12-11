@@ -567,3 +567,43 @@ test("影子转写：原生链路照常回成品，后台再把录音交给转�
   await tick();
   assert.equal(called, false);
 });
+
+test("远端底稿服务（anchorUrl）：带着上下文发给远端服务拿底稿，连不上且没装本机模型时照常退回原生整理", async (t) => {
+  const requests = [];
+  let sawAnchor = null;
+  const calls = [];
+  const service = await startService({
+    log: quietLog,
+    route: GEMINI,
+    anchor: () => "fix",
+    anchorUrl: () => "http://3080.test:8797/v1/",
+    onModelCall: (record) => calls.push(record),
+    dictionary: () => [{ term: "CSC376" }],
+    captureContext: async () => ({ window_title: "Discord", screen_text: "聊 CSC376" }),
+    recent: () => ["上一句"],
+    toWav: async () => ({ audio: Buffer.from("wav"), mimeType: "audio/wav" }),
+    fetch: async (url, init) => {
+      requests.push({ url, context: init.body.get("context"), language: init.body.get("language") });
+      return new Response(JSON.stringify({ text: "远端Qwen3底稿" }), { status: 200 });
+    },
+    createRefiner: ({ anchor }) => ({
+      async warmUp() {},
+      async refine(audio, opts) {
+        sawAnchor = await anchor.draft(audio, "audio/ogg", opts);
+        return `用了:${sawAnchor}`;
+      },
+    }),
+  });
+  t.after(() => service.close());
+  await service.useKey("key-1");
+  const reply = await dictateOnce(service.url);
+  assert.equal(reply.V.refined_text, "用了:远端Qwen3底稿");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "http://3080.test:8797/v1/audio/transcriptions");
+  assert.equal(requests[0].language, "zh");
+  assert.match(requests[0].context, /CSC376/);
+  assert.match(requests[0].context, /Discord/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].provider, "local");
+  assert.equal(calls[0].model, "qwen3-asr-1.7b");
+});

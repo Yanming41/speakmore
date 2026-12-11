@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="hub.css" />
     <link rel="stylesheet" href="models.css" />
     <link rel="stylesheet" href="picker.css" />
+    <link rel="stylesheet" href="streaming.css" />
   </head>
   <body>
     <!-- 图标：lucide（ISC 许可），线宽 2，跟着字的颜色走 -->
@@ -85,6 +86,11 @@
             <li>
               <button type="button" class="nav-item" data-route="home">
                 <svg class="icon" aria-hidden="true"><use href="#i-home" /></svg><span data-i18n="hub.home">Home</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item" data-route="streaming">
+                <svg class="icon" aria-hidden="true"><use href="#i-zap" /></svg><span data-i18n="hub.streaming">Streaming</span>
               </button>
             </li>
             <li>
@@ -239,6 +245,66 @@
           </div>
         </section>
 
+        <!-- 3080 流式识别与润色：对标手机端详细卡片与单选方案面板（streaming.mjs） -->
+        <section class="page" data-route="streaming" aria-labelledby="streaming-title" hidden>
+          <header class="page-head">
+            <h1 class="page-title" id="streaming-title" data-i18n="streaming.title">3080 Streaming &amp; Polish</h1>
+          </header>
+          <p class="stream-lead" data-i18n="streaming.lead">Full streaming ASR &amp; polishing controls in sync with mobile · Pick a one-click preset or mix recognition engine, polish backend and tone options (takes effect immediately)</p>
+          <div class="stream-stack">
+            <section class="stream-card">
+              <h2 class="stream-card-title" data-i18n="streaming.presetsTitle">One-click scenario presets</h2>
+              <div class="stream-preset-grid" id="streaming-presets"></div>
+            </section>
+            <section class="stream-card">
+              <h2 class="stream-card-title" data-i18n="streaming.modeTitle">1. Speech recognition engine (live streaming)</h2>
+              <div class="stream-radio-grid" id="streaming-modes" role="radiogroup"></div>
+            </section>
+            <section class="stream-card">
+              <h2 class="stream-card-title" data-i18n="streaming.polishTitle">2. Spoken-to-written polish backend</h2>
+              <div class="stream-radio-grid cols-3" id="streaming-polishes" role="radiogroup"></div>
+            </section>
+            <section class="stream-card">
+              <h2 class="stream-card-title" data-i18n="streaming.switchesTitle">3. Streaming &amp; tone switches</h2>
+              <div class="stream-switch-list">
+                <div class="stream-switch-row">
+                  <div class="stream-switch-text">
+                    <label class="stream-switch-title" for="streaming-live-s2w" data-i18n="streaming.liveS2wTitle">Live pre-polish while speaking</label>
+                    <p class="stream-switch-desc" data-i18n="streaming.liveS2wDesc">Pre-polish stable clauses on 3080 during speech so finish latency is near zero (recommended)</p>
+                  </div>
+                  <input type="checkbox" class="switch" id="streaming-live-s2w" />
+                </div>
+                <div class="stream-switch-row">
+                  <div class="stream-switch-text">
+                    <label class="stream-switch-title" for="streaming-gemini-clean" data-i18n="streaming.geminiCleanTitle">Remove spoken fillers in Gemini polish</label>
+                    <p class="stream-switch-desc" data-i18n="streaming.geminiCleanDesc">Off (default): preserve natural fillers &amp; rhythm, fix misheard words only; On: tighten phrasing</p>
+                  </div>
+                  <input type="checkbox" class="switch" id="streaming-gemini-clean" />
+                </div>
+              </div>
+            </section>
+            <section class="stream-card">
+              <h2 class="stream-card-title" data-i18n="streaming.serverTitle">4. 3080 Server &amp; 3-Platform Rime Sync</h2>
+              <div class="stream-url-grid">
+                <div class="stream-field">
+                  <label for="streaming-anchor-url" data-i18n="streaming.anchorUrlLabel">3080 Streaming ASR URL (up to /v1)</label>
+                  <input class="input" id="streaming-anchor-url" type="url" autocomplete="off" spellcheck="false" data-i18n-placeholder="streaming.anchorUrlPlaceholder" />
+                </div>
+                <div class="stream-field">
+                  <label for="streaming-sync-url" data-i18n="streaming.syncUrlLabel">3-Platform Sync Hub URL</label>
+                  <input class="input" id="streaming-sync-url" type="url" autocomplete="off" spellcheck="false" data-i18n-placeholder="streaming.syncUrlPlaceholder" />
+                </div>
+              </div>
+              <div class="stream-actions">
+                <button type="button" class="button primary" id="streaming-save-urls" data-i18n="streaming.saveUrls">Save URLs</button>
+                <button type="button" class="button" id="streaming-ping-3080" data-i18n="plaza.context.ping3080">Test 3080</button>
+                <button type="button" class="button" id="streaming-sync-rime" data-i18n="streaming.syncRime">Sync 3-Platform Rime Dicts Now</button>
+              </div>
+              <p class="stream-status" id="streaming-status" role="status" hidden></p>
+            </section>
+          </div>
+        </section>
+
         <!-- 模型：按角色分的模型库和密钥表（models.mjs 画）。选哪种识别方式在首页 -->
         <section class="page" data-route="models" aria-labelledby="models-title" hidden>
           <header class="page-head">
@@ -267,8 +333,30 @@
           <div class="groups" id="plaza-groups" role="tabpanel" aria-labelledby="models-title"></div>
           <!-- 上下文：整理时跟录音一起交给模型的参考各交多少，只在原生、润色两类下显示（context-options.mjs） -->
           <section class="context-options" id="context-options" aria-labelledby="context-title" hidden>
-            <h2 class="context-title" id="context-title" data-i18n="plaza.context.title">Context</h2>
-            <p class="context-lead" data-i18n="plaza.context.lead">What goes to the model along with your recording. More helps it get on-screen names right, but also makes it more likely to add words you never said</p>
+            <h2 class="context-title" id="context-title" data-i18n="plaza.context.title">Context &amp; Streaming</h2>
+            <p class="context-lead" data-i18n="plaza.context.lead">Pick a one-click preset or fine-tune 3080 streaming ASR, polishing and on-screen context (takes effect immediately)</p>
+            <div class="stream-presets" id="stream-presets">
+              <button type="button" class="button" data-stream-preset="3080_gemini" data-i18n="plaza.context.preset3080Gemini">⭐ 3080 Stream + Gemini Polish</button>
+              <button type="button" class="button" data-stream-preset="3080_local" data-i18n="plaza.context.preset3080Local">🏠 Full Local 3080 Fast</button>
+              <button type="button" class="button" data-stream-preset="cloud_gemini" data-i18n="plaza.context.presetCloudGemini">☁️ Cloud Gemini Direct</button>
+              <button type="button" class="button" id="stream-ping-3080" data-i18n="plaza.context.ping3080">Test 3080</button>
+            </div>
+            <div class="setting">
+              <label class="setting-title" for="context-stream-mode" data-i18n="plaza.context.streamMode">Speech recognition</label>
+              <select class="select" id="context-stream-mode"></select>
+            </div>
+            <div class="setting">
+              <label class="setting-title" for="context-s2w-backend" data-i18n="plaza.context.s2wBackend">Polish backend</label>
+              <select class="select" id="context-s2w-backend"></select>
+            </div>
+            <div class="setting">
+              <label class="setting-title" for="context-live-s2w" data-i18n="plaza.context.liveS2w">Live pre-polish</label>
+              <select class="select" id="context-live-s2w"></select>
+            </div>
+            <div class="setting">
+              <label class="setting-title" for="context-gemini-clean" data-i18n="plaza.context.geminiClean">Gemini filler cleanup</label>
+              <select class="select" id="context-gemini-clean"></select>
+            </div>
             <div class="setting">
               <label class="setting-title" for="context-screen-text" data-i18n="plaza.context.screenText">On-screen text limit</label>
               <select class="select" id="context-screen-text"></select>
@@ -341,7 +429,10 @@
     <template id="history-row">
       <li class="entry">
         <time class="entry-time"></time>
-        <p class="entry-text"></p>
+        <div class="entry-body">
+          <p class="entry-text"></p>
+          <p class="entry-latency" hidden></p>
+        </div>
         <div class="entry-actions">
           <button type="button" class="icon-button copy" data-i18n-aria-label="history.copy" data-i18n-title="history.copy">
             <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>

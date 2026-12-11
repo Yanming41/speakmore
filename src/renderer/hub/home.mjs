@@ -159,7 +159,14 @@ export function createHome() {
     return label;
   }
 
-  const waited = (latency) => (latency ? formatSeconds(latency.medianMs, t) : "—");
+  const waited = (latency) => {
+    if (!latency) return "—";
+    const median = formatSeconds(latency.medianMs, t);
+    if (latency.p90Ms > latency.medianMs) {
+      return t("home.latencyP90", { median, p90: formatSeconds(latency.p90Ms, t) });
+    }
+    return median;
+  };
   /** 有的型号没有标价时，钱只加得上知道价的那几笔 */
   const costText = (row) => (row.calls > 0 && row.unpricedCalls === row.calls ? "—" : formatUsd(row.costUsd));
 

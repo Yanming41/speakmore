@@ -150,9 +150,11 @@ let onKeyEvent: CGEventTapCallBack = { _, type, event, _ in
         }
     case .keyDown:
         reportOtherKeyIfHeld()
-        // 修改跟踪要知道用户按没按回车（发出了消息），见下面的 field 命令
+        // 修改跟踪要知道用户按没按回车（发出了消息），见下面的 field 命令。
+        // 忽略带 Shift/Control/Option/Command 修饰键的回车（例如 Shift+Enter 换行不是发送消息）
         let code = event.getIntegerValueField(.keyboardEventKeycode)
-        if code == 36 || code == 76 { enterPresses += 1 }
+        let mods = event.flags.intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
+        if (code == 36 || code == 76) && mods.isEmpty { enterPresses += 1 }
     default:
         break
     }
@@ -455,8 +457,8 @@ func screenText(in window: AXUIElement, around field: AXUIElement?, deadline: Da
         rings.append(kept)
         total += kept.count + 1
     }
-    // 离得远的放前面、近的放后面，读起来仍是由外到里、最后落到输入框旁边
-    return (rings.reversed().joined(separator: "\n"), url)
+    // 离输入框越近的排越前面、外层侧边栏排后面，这样 Node 端 limitScreenText 从头截时保留聊天正文
+    return (rings.joined(separator: "\n"), url)
 }
 
 func captureContext() -> [String: Any] {

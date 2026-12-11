@@ -96,6 +96,7 @@ export default {
         "本机模型从哪下载：cn 是 SpeakMore 的国内源，original 是 Hugging Face 原始地址。选的那个下不动会自动换另一个",
       acceleration:
         "本机模型用不用显卡：auto 有显卡就用，出问题自动退回 CPU；cpu 只用 CPU（显卡驱动有问题、或者想把显卡让给别的程序时）",
+      fallbackModel: "Gemini 主模型一直忙（503）时改用的备用模型，off 为不降级",
       micDevice: "录音用哪支麦克风：填设备 id，留空跟随系统默认",
       barHint: "悬浮条上方那行操作提示（再按一下 … 完成 · esc 取消）显示不显示：on 显示，off 不显示",
       context:
@@ -107,8 +108,18 @@ export default {
       dictionaryHint: "个人词典交不交给模型参考：on 交，off 不交（词典照样记）",
       anchor:
         "底稿纠错：off 不用；fix 本机先出底稿、模型只改听错的词；fix_clean 同时删口头禅。要先下载 SenseVoice 模型，没下载时照常整理",
+      anchorUrl: "远端底稿转写服务地址（到 /v1 为止，比如 http://100.65.155.48:8797/v1）：off 只用本机 SenseVoice",
+      streamMode:
+        "3080 实时流式语音识别模式：hybrid_2pass（推荐双引擎）、qwen3_bhpr、chunked_vad、paraformer、off（松手整段上传）或 gemini_direct（纯云端直出）",
+      s2wBackend: "流式出底稿后的口语润色后端：gemini（纯文本免传音频）、local_3080（全本地 Qwen3-S2W）或 off",
+      liveS2w: "说话过程中是否边说边分段预润色：on 开，off 关",
+      geminiClean: "Gemini 精修时是否删掉口癖语气词：off 保留原味语气（推荐），on 精简整理",
       shadowAsr:
         "影子转写：off，或者一个转写服务的地址（到 /v1 为止，比如 http://100.127.0.92:8790/v1）。原生链路整理完后把录音交给它逐字转一遍，两个结果存在录音旁边对比，不显示",
+      syncUrl: "三端样本同步中心地址：off，或者 Hub 根地址（比如 http://100.65.155.48:8795）",
+      syncToken: "三端同步口令：留空则不带认证头",
+      vertexKeyFile: "Vertex AI 服务账号 JSON 文件路径（如 ~/.speakmore/vertex-sa.json）：off 为不用文件",
+      vertexLocation: "Vertex AI 服务区域：默认 global，也可填 us-central1 等区",
       theme: "界面用哪套主题",
       language: "界面用哪种语言；system 是跟随系统",
     },
@@ -160,6 +171,7 @@ export default {
     auto: "自动（有显卡就用）",
     cpu: "只用 CPU",
   },
+  fallbackModels: { off: "关闭" },
   micDevices: { system: "系统默认", missing: "（选定的麦克风未连接）" },
   barHints: {
     on: "显示",
@@ -182,6 +194,31 @@ export default {
     fix: "只纠错",
     fix_clean: "纠错并删口头禅",
   },
+  anchorUrls: {
+    on: "远端底稿服务",
+    off: "关",
+  },
+  streamModes: {
+    hybrid_2pass: "⭐ 3080 实时双引擎（秒出字+动态纠错）",
+    qwen3_bhpr: "3080 纯 Qwen3 流式（稳准）",
+    chunked_vad: "3080 换气分片预转写",
+    paraformer: "3080 Paraformer 极速流式",
+    off: "传统模式（松手后整体上传）",
+    gemini_direct: "纯云端 Gemini 直出（不走 3080）",
+  },
+  s2wBackends: {
+    gemini: "⭐ Gemini 纯文本精修（免传音频）",
+    local_3080: "🏠 3080 本地 Qwen3-S2W（全本地秒出）",
+    off: "不润色（直接出识别底稿）",
+  },
+  liveS2ws: {
+    on: "开启（边说边预润色）",
+    off: "关闭",
+  },
+  geminiCleans: {
+    off: "保留原味口语语气（只改错别字与英文）",
+    on: "精简整理（删掉那个/嗯/就是等口癖）",
+  },
   anchorNotice: {
     applied: "纠正了 {count} 处：{changes}",
     removed: "（删掉）",
@@ -193,6 +230,18 @@ export default {
   shadowAsrs: {
     on: "交给转写服务",
     off: "关",
+  },
+  syncUrls: {
+    on: "已开启同步",
+    off: "关",
+  },
+  vertexKeyFiles: {
+    on: "使用服务账号文件",
+    off: "关",
+  },
+  syncTokens: {
+    set: "已设置",
+    empty: "未设置",
   },
   learnEdits: {
     on: "学",
@@ -354,6 +403,7 @@ export default {
   hub: {
     pages: "页面",
     home: "首页",
+    streaming: "流式识别",
     models: "模型",
     history: "历史",
     dictionary: "词典",
@@ -364,12 +414,103 @@ export default {
     switchWay: "换一种方式",
   },
 
+  streaming: {
+    title: "3080 流式识别与润色",
+    lead: "和手机端完全同步的流式识别控制面板 · 选择一键场景方案，或自由组合识别引擎、润色后端与口语语气策略（全部即时生效）",
+    presetsTitle: "一键场景方案",
+    presets: {
+      "3080_gemini": {
+        title: "⭐ 3080 流式 + Gemini 精修",
+        desc: "3080 双流秒出字并动态纠错，松手走 Gemini 纯文本精修（免传音频、保留口语）",
+      },
+      "3080_local": {
+        title: "🏠 全本地 3080 极速",
+        desc: "Paraformer + Qwen3-1.7B + 专属微调 Qwen3-0.6B-S2W，0.2–0.5s 全本地秒出",
+      },
+      cloud_gemini: {
+        title: "☁️ 纯云端 Gemini 直出",
+        desc: "绕开 3080，出门无内网或备用时直接把录音发给云端 Gemini",
+      },
+    },
+    modeTitle: "① 语音识别方式（边说边识别）",
+    modes: {
+      hybrid_2pass: {
+        title: "3080 实时双引擎（推荐）",
+        desc: "Paraformer 600ms 秒出预览 + Qwen3-1.7B 动态回溯改前文，速度与准确度兼得",
+      },
+      qwen3_bhpr: {
+        title: "3080 纯 Qwen3-1.7B 流式",
+        desc: "每 1.2s 步进回溯纠偏，中英混说与专有名词识别最稳准",
+      },
+      chunked_vad: {
+        title: "3080 换气分片预转写",
+        desc: "说话停顿自动切句提前转写，适合 20 秒以上长口播",
+      },
+      paraformer: {
+        title: "3080 Paraformer 极速流式",
+        desc: "纯中文极低延迟流式识别，松手几乎零等待",
+      },
+      off: {
+        title: "传统模式（松手后整体上传）",
+        desc: "走原有松手后整段底稿或原生录音上传流程",
+      },
+      gemini_direct: {
+        title: "纯云端 Gemini 直出",
+        desc: "完全不连 3080，录音直传云端 Gemini 模型整理",
+      },
+    },
+    polishTitle: "② 口语润色后端（松手后精修）",
+    polishes: {
+      gemini: {
+        title: "Gemini 纯文本精修（推荐）",
+        desc: "免上传音频，结合屏幕上下文与个人词典精准纠错同音字和英文术语",
+      },
+      local_3080: {
+        title: "3080 本地 Qwen3-0.6B-S2W",
+        desc: "使用个人历史语料微调的本地模型全离线润色，松手即出",
+      },
+      off: {
+        title: "关闭润色（直出识别底稿）",
+        desc: "零额外延迟，直接贴出 3080 语音识别底稿",
+      },
+    },
+    switchesTitle: "③ 流式细节与语气策略",
+    liveS2wTitle: "说话中分段预润色",
+    liveS2wDesc: "开启后 3080 在你说话停顿时提前润色已稳固句段，松手等待接近 0ms（推荐开启）",
+    geminiCleanTitle: "Gemini 顺便清理口癖语气词",
+    geminiCleanDesc: "关闭（默认）：严格保留「那个、嗯、就是、吧」等原味口语语气，只改错词与英文；开启：精简删口癖",
+    serverTitle: "④ 3080 服务地址与三端词库同步",
+    anchorUrlLabel: "3080 流式识别服务地址（到 /v1）",
+    anchorUrlPlaceholder: "http://100.65.155.48:8797/v1",
+    syncUrlLabel: "三端统一同步 Hub 地址",
+    syncUrlPlaceholder: "http://100.65.155.48:8795",
+    saveUrls: "保存地址",
+    urlsSaved: "服务地址已保存，下一次说话立即生效",
+    syncRime: "立即同步三端 Rime 词库",
+    syncRimeRunning: "正在双向同步三端个人词与每周热词，并触发输入法部署…",
+    syncRimeOk: "三端 Rime 同步完成：{detail}",
+    syncRimeFail: "三端 Rime 同步失败：{reason}",
+  },
+
   // 侧栏"模型"一页（renderer/hub/models.mjs）。用词照界面规范的词表（docs/desktop-ui-spec.md）：书面语、短词，
   // 说明写成名词短语、用" · "连起来，不写"能用"这类口语
   plaza: {
     context: {
-      title: "上下文",
-      lead: "整理时和录音一起交给模型的参考。交得越多，越容易认对屏幕上的词，也越容易照着它们乱补",
+      title: "上下文与流式引擎",
+      lead: "一键切换常用场景，或按需调整 3080 流式识别、口语润色与屏幕上下文（即时生效）",
+      streamTitle: "3080 流式识别与润色",
+      preset3080Gemini: "⭐ 3080 流式 + Gemini 精修",
+      preset3080Local: "🏠 全本地 3080 极速",
+      presetCloudGemini: "☁️ 纯云端 Gemini",
+      ping3080: "测 3080 连通",
+      pingRunning: "正在测试 3080 连通…",
+      pingOk: "3080 已连通（{ms} ms · {version}）",
+      pingFail: "3080 未连通：{reason}",
+      presetApplied: "已切换方案：{name}",
+      streamMode: "语音识别方式",
+      s2wBackend: "口语润色后端",
+      liveS2w: "说话中分段预润色",
+      geminiClean: "Gemini 清理口癖语气词",
       screenText: "屏幕文字上限",
       recentCount: "前几次听写",
       dictionaryHint: "个人词典",
@@ -579,6 +720,7 @@ export default {
     tokens: "token",
     count: "次数",
     latency: "耗时",
+    latencyP90: "{median} · P90 {p90}",
     local: "本机",
     free: "免费",
     sum: "合计",
@@ -594,6 +736,7 @@ export default {
       meta: "三选一 · 模型配置分别保存",
       desc: {
         native: "音频直达模型 · 单次成稿",
+        nativeAnchored: "底稿纠错 · 先转底稿再局部改错",
         local: "语音转写 · 文本润色",
         private: "本机转写 · 不上传任何数据",
       },
@@ -604,6 +747,7 @@ export default {
         url: "自定义服务地址未配置",
       },
       fix: "前往配置",
+      switchModel: "换模型",
       switching: "切换中",
       failed: "未切换",
       switched: "已切换至{mode}",
@@ -627,6 +771,11 @@ export default {
     model: "模型 {latency} · {cost}",
     tokens: "输入 {input} · 输出 {output} token",
     tokensCalls: "输入 {input} · 输出 {output} token · 调用 {calls} 次",
+    stageRetried: "超时/重试",
+    stageLearn: "学词",
+    stageTranscode: "转码",
+    stageNet: "3080传输",
+    stagePaste: "贴字",
     unpriced: "价格不明",
   },
 
@@ -659,6 +808,7 @@ export default {
     language: "语言",
     modelSource: "本地模型下载源",
     acceleration: "本机模型加速",
+    fallbackModel: "备用模型",
     micDevice: "麦克风",
     micListFailed: "麦克风列表读取失败：{reason}",
     micDeviceFailed: "麦克风未能更改：{reason}",

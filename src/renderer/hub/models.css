@@ -385,9 +385,16 @@
 }
 
 .context-lead {
-  margin: 0.35rem 0 0.5rem;
+  margin: 0.35rem 0 0.75rem;
   font-size: var(--text-small);
   color: var(--ink-2);
+}
+
+.stream-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
 }
 
 .plaza-note {

@@ -86,6 +86,16 @@ test("key 的样子：只该有看得见的英文字符；不对时说哪里不�
   }
   assert.match(zh.text(apiKeyProblem("a b")), /空格或换行/);
   assert.match(zh.text(apiKeyProblem("k".repeat(600))), /太长/);
+  // Vertex AI Service Account JSON 和 vertex: 前缀都会放行，格式不对仍拦截
+  const validSa = JSON.stringify({
+    type: "service_account",
+    project_id: "demo-project",
+    client_email: "sa@demo-project.iam.gserviceaccount.com",
+    private_key: "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n",
+  });
+  assert.equal(apiKeyProblem(validSa), null);
+  assert.equal(apiKeyProblem("vertex:AQ.ExpressKey_12345"), null);
+  assert.ok(apiKeyProblem('{"type":"service_account"}') !== null);
 });
 
 test("0.3 里 Gemini 的 SDK 认的带前缀写法（models/…、tunedModels/…）照样认成 Gemini 的", () => {

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTranslator } from "../../../src/i18n/index.mjs";
-import { AUDIO_TYPES, classifyError, createClient, replyOf } from "../../../src/server/providers/gemini.mjs";
+import {
+  AUDIO_TYPES,
+  classifyError,
+  createClient,
+  createGeminiSdk,
+  parseVertexCredential,
+  replyOf,
+} from "../../../src/server/providers/gemini.mjs";
 
 const zh = createTranslator("zh-CN");
 
@@ -361,8 +368,9 @@ test("续的时候发现缓存没了：重新建一个", async () => {
 });
 
 test("带缓存的请求别的错照常报，不偷偷再发一遍", async () => {
-  const unavailable = () => Object.assign(new Error('{"error":{"code":503,"message":"overloaded"}}'), { status: 503 });
-  const { client, calls, dictate } = cachingClient({ cachedError: unavailable });
+  // 503 这类"忙"现在会重试（见下面几条），这里要的是别的错：不是缓存没了，就不该偷偷去掉缓存再发
+  const rejected = () => Object.assign(new Error('{"error":{"code":400,"message":"overloaded"}}'), { status: 400 });
+  const { client, calls, dictate } = cachingClient({ cachedError: rejected });
   await client.prepare({ systemPrompt: SYSTEM });
   await assert.rejects(dictate(), /overloaded/);
   assert.equal(calls.generate.length, 1);
@@ -403,4 +411,264 @@ test("同时开口两次只建一个；提示词变了的缓存不用", async ()
     reminder: "",
   });
   assert.equal(calls.generate[0].config.cachedContent, undefined);
+});
+
+/** 前几次回 503、之后正常的假 SDK；记下每次请求用的型号和档位 */
+function busySdk({ busyFor, only = null }) {
+  const calls = [];
+  const sdk = {
+    caches: {},
+    models: {
+      async generateContent(params) {
+        calls.push({ model: params.model, thinking: params.config.thinkingConfig });
+        const busy = only ? params.model === only : true;
+        if (busy && calls.filter((call) => call.model === params.model).length <= busyFor) {
+          throw apiError(503, "This model is currently experiencing high demand.", "UNAVAILABLE");
+        }
+        return {
+          text: "好的",
+          modelVersion: params.model,
+          candidates: [{ finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+        };
+      },
+    },
+  };
+  return { sdk, calls };
+}
+
+function busyClient(options, fallbackModel = () => "gemini-2.5-flash") {
+  const fake = busySdk(options);
+  const warnings = [];
+  const client = createClient({
+    apiKey: "k",
+    model: "gemini-3.6-flash",
+    thinkingLevel: "MINIMAL",
+    sdk: fake.sdk,
+    fallbackModel,
+    retryDelaysMs: [0, 0],
+    log: { ...quietLog, warn: (event, fields) => warnings.push({ event, ...fields }) },
+  });
+  const dictate = () =>
+    client.generate({
+      audio: Buffer.from("rec"),
+      mimeType: "audio/webm",
+      systemPrompt: SYSTEM,
+      reminder: "只输出成品。",
+    });
+  return { ...fake, warnings, dictate };
+}
+
+test("503 忙一两次：在主模型上重发，不降级", async () => {
+  const { calls, warnings, dictate } = busyClient({ busyFor: 2 });
+  const reply = await dictate();
+  assert.equal(reply.text, "好的");
+  assert.deepEqual(
+    calls.map((call) => call.model),
+    ["gemini-3.6-flash", "gemini-3.6-flash", "gemini-3.6-flash"],
+  );
+  assert.deepEqual(
+    warnings.map((warning) => warning.event),
+    ["model_retry", "model_retry"],
+  );
+});
+
+test("主模型重试后还是 503：换备用模型发一次，2.5 系列用 thinkingBudget 不用 thinkingLevel", async () => {
+  const { calls, warnings, dictate } = busyClient({ busyFor: 99, only: "gemini-3.6-flash" });
+  const reply = await dictate();
+  assert.equal(reply.text, "好的");
+  assert.equal(reply.usage.model, "gemini-2.5-flash");
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls[3], { model: "gemini-2.5-flash", thinking: { thinkingBudget: 0 } });
+  assert.equal(warnings.at(-1).event, "model_fallback");
+});
+
+test("备用模型也失败：抛主模型的 503，不被备用的错带偏", async () => {
+  const { dictate } = busyClient({ busyFor: 99 });
+  await assert.rejects(dictate(), (error) => error.status === 503);
+});
+
+test("备用模型留空：重试完仍忙就直接报错，不再多发", async () => {
+  const { calls, dictate } = busyClient({ busyFor: 99 }, () => "");
+  await assert.rejects(dictate(), (error) => error.status === 503);
+  assert.equal(calls.length, 3);
+});
+
+test("不是对面忙（key 无效这类）：不重试、不降级", async () => {
+  const calls = [];
+  const client = createClient({
+    apiKey: "k",
+    model: "gemini-3.6-flash",
+    thinkingLevel: "MINIMAL",
+    fallbackModel: () => "gemini-2.5-flash",
+    retryDelaysMs: [0, 0],
+    log: quietLog,
+    sdk: {
+      caches: {},
+      models: {
+        async generateContent(params) {
+          calls.push(params.model);
+          throw apiError(400, "API key not valid", "INVALID_ARGUMENT");
+        },
+      },
+    },
+  });
+  await assert.rejects(
+    client.generate({ audio: Buffer.from("r"), mimeType: "audio/webm", systemPrompt: SYSTEM, reminder: "x" }),
+    (error) => error.status === 400,
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("主模型卡住不回话：到点放弃，不重发，直接换备用模型（界面只等 20 秒）", async () => {
+  const calls = [];
+  const warnings = [];
+  const client = createClient({
+    apiKey: "k",
+    model: "gemini-3.6-flash",
+    thinkingLevel: "MINIMAL",
+    fallbackModel: () => "gemini-2.5-flash",
+    retryDelaysMs: [0, 0],
+    attemptTimeoutMs: 30,
+    log: { ...quietLog, warn: (event) => warnings.push(event) },
+    sdk: {
+      caches: {},
+      models: {
+        generateContent: (params) =>
+          new Promise((resolve, reject) => {
+            calls.push(params.model);
+            if (params.model !== "gemini-3.6-flash") {
+              resolve({
+                text: "好的",
+                modelVersion: params.model,
+                candidates: [{ finishReason: "STOP" }],
+                usageMetadata: {},
+              });
+              return;
+            }
+            params.config.abortSignal.addEventListener("abort", () =>
+              reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" })),
+            );
+          }),
+      },
+    },
+  });
+  // AbortSignal.timeout 的计时器不拦着进程退出：没有别的事在跑时事件循环会提前结束，测试被取消
+  const keepAlive = setTimeout(() => {}, 5000);
+  const reply = await client
+    .generate({ audio: Buffer.from("r"), mimeType: "audio/webm", systemPrompt: SYSTEM, reminder: "x" })
+    .finally(() => clearTimeout(keepAlive));
+  assert.equal(reply.text, "好的");
+  assert.deepEqual(calls, ["gemini-3.6-flash", "gemini-2.5-flash"]);
+  assert.deepEqual(warnings, ["model_hung", "model_fallback"]);
+});
+
+test("3.7 / 3.8 不接受 MINIMAL：ping 和 generate 在思考档位是 MINIMAL 时自动改传 LOW", async () => {
+  const seen = [];
+  for (const model of ["gemini-3.7-flash", "gemini-3.8-flash"]) {
+    const client = createClient({
+      apiKey: "k",
+      model,
+      thinkingLevel: "MINIMAL",
+      log: quietLog,
+      sdk: {
+        caches: {},
+        models: {
+          async generateContent(params) {
+            seen.push({ model: params.model, thinking: params.config.thinkingConfig });
+            return {
+              text: "好的",
+              modelVersion: params.model,
+              candidates: [{ finishReason: "STOP" }],
+              usageMetadata: {},
+            };
+          },
+        },
+      },
+    });
+    await client.ping({ signal: new AbortController().signal });
+    await client.generate({ audio: Buffer.from("r"), mimeType: "audio/webm", systemPrompt: SYSTEM, reminder: "x" });
+  }
+  assert.deepEqual(seen, [
+    { model: "gemini-3.7-flash", thinking: { thinkingLevel: "LOW" } },
+    { model: "gemini-3.7-flash", thinking: { thinkingLevel: "LOW" } },
+    { model: "gemini-3.8-flash", thinking: { thinkingLevel: "LOW" } },
+    { model: "gemini-3.8-flash", thinking: { thinkingLevel: "LOW" } },
+  ]);
+});
+
+test("Vertex AI 认证解析：同时支持 Service Account JSON、Vertex Express API key（AQ. 或 vertex:）和普通 AI Studio key", () => {
+  const sa = JSON.stringify({
+    type: "service_account",
+    project_id: "demo-project",
+    private_key_id: "key-1",
+    private_key: "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n",
+    client_email: "sa@demo-project.iam.gserviceaccount.com",
+  });
+  const seen = [];
+  class FakeClient {
+    constructor(opts) {
+      seen.push(opts);
+    }
+  }
+  createGeminiSdk(sa, { Client: FakeClient });
+  createGeminiSdk(sa, { location: "us-central1", Client: FakeClient });
+  createGeminiSdk("vertex:AQ.ExpressTestKey_1234567890", { Client: FakeClient });
+  createGeminiSdk("AQ.ExpressAutoKey_123456789012345", { Client: FakeClient });
+  createGeminiSdk("AIzaSyNormalKey", { Client: FakeClient });
+
+  assert.equal(seen[0].vertexai, true);
+  assert.equal(seen[0].project, "demo-project");
+  assert.equal(seen[0].location, "global");
+  assert.equal(seen[0].googleAuthOptions.credentials.client_email, "sa@demo-project.iam.gserviceaccount.com");
+  assert.equal(seen[1].location, "us-central1");
+  assert.deepEqual(seen[2], { vertexai: true, apiKey: "AQ.ExpressTestKey_1234567890" });
+  assert.deepEqual(seen[3], { vertexai: true, apiKey: "AQ.ExpressAutoKey_123456789012345" });
+  assert.deepEqual(seen[4], { apiKey: "AIzaSyNormalKey" });
+  assert.equal(parseVertexCredential("AIzaSyNormalKey").mode, "api_key");
+});
+
+test("Vertex AI 凭据无效或 OAuth 拒绝（401 UNAUTHENTICATED / invalid_grant）按 key 报错", () => {
+  assert.deepEqual(classify(apiError(401, "Request had invalid authentication credentials.", "UNAUTHENTICATED")), {
+    kind: "key",
+    problem: "这把 key 无效，检查有没有复制完整",
+  });
+  assert.equal(classifyError(new Error("invalid_grant: Invalid JWT Signature."), "invalid_grant").kind, "key");
+});
+
+test("主模型 503 重试或超时降级时，reply.failures 会带出前面失败尝试的型号和耗时", async () => {
+  const client = createClient({
+    apiKey: "k",
+    model: "gemini-3.8-flash",
+    thinkingLevel: "MINIMAL",
+    log: quietLog,
+    fallbackModel: () => "gemini-3.5-flash-lite",
+    retryDelaysMs: [0],
+    sdk: {
+      caches: {},
+      models: {
+        async generateContent({ model }) {
+          if (model === "gemini-3.8-flash") {
+            throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+          }
+          return {
+            text: "好了",
+            modelVersion: "gemini-3.5-flash-lite",
+            candidates: [{ finishReason: "STOP" }],
+            usageMetadata: {},
+          };
+        },
+      },
+    },
+  });
+  const reply = await client.generate({
+    audio: Buffer.from("r"),
+    mimeType: "audio/webm",
+    systemPrompt: SYSTEM,
+    reminder: "x",
+  });
+  assert.equal(reply.text, "好了");
+  assert.equal(reply.failures.length, 1);
+  assert.equal(reply.failures[0].model, "gemini-3.8-flash");
+  assert.equal(reply.failures[0].reason, "timeout");
 });

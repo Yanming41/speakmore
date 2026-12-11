@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTranslator } from "../../src/i18n/index.mjs";
-import { formatCount, formatSeconds, formatSpan, formatTokens, formatUsd } from "../../src/usage/format.mjs";
+import {
+  formatCount,
+  formatLatencyBreakdown,
+  formatSeconds,
+  formatSpan,
+  formatStageLines,
+  formatTokens,
+  formatUsd,
+} from "../../src/usage/format.mjs";
 
 const zh = createTranslator("zh-CN");
 const en = createTranslator("en");
@@ -56,4 +64,46 @@ test("一段时长：一小时以内按分钟，以上按小时；十小时以�
   assert.deepEqual(formatSpan(7200), { value: "2", unit: "hr" });
   assert.deepEqual(formatSpan(90 * 3600 + 1000), { value: "90", unit: "hr" });
   assert.deepEqual([zh("units.min"), en("units.hr")], ["分钟", "hr"]);
+});
+
+test("逐环节延迟格式：精准毫秒列出转码、3080传输、GPU推理、大模型调用与贴字，中英文都通", () => {
+  const stages = [
+    { kind: "transcode", ms: 42 },
+    { kind: "asr_net", model: "3080", ms: 185 },
+    { kind: "asr_infer", model: "Qwen3-ASR 1.7B", ms: 587 },
+    {
+      purpose: "dictation",
+      provider: "gemini",
+      model: "gemini-3.8-flash",
+      inputTokens: 0,
+      costUsd: 0,
+      latencyMs: 9000,
+    },
+    {
+      purpose: "dictation",
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+      inputTokens: 6000,
+      costUsd: 0.0019,
+      latencyMs: 1493,
+    },
+    { kind: "paste", ms: 366 },
+    {
+      purpose: "learn",
+      provider: "gemini",
+      model: "gemini-3.8-flash",
+      inputTokens: 200,
+      costUsd: 0.0001,
+      latencyMs: 1200,
+    },
+  ];
+  assert.equal(
+    formatLatencyBreakdown(stages, zh),
+    "转码 42ms · 3080传输 185ms · Qwen3-ASR 1.7B 587ms · gemini-3.8-flash 9000ms (超时/重试) · gemini-3.5-flash-lite 1493ms · 贴字 366ms · 学词 gemini-3.8-flash 1200ms",
+  );
+  assert.equal(
+    formatLatencyBreakdown(stages, en),
+    "Transcode 42ms · 3080 net 185ms · Qwen3-ASR 1.7B 587ms · gemini-3.8-flash 9000ms (timed out) · gemini-3.5-flash-lite 1493ms · Paste 366ms · Learn gemini-3.8-flash 1200ms",
+  );
+  assert.equal(formatStageLines(stages, zh).length, 7);
 });

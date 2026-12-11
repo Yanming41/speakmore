@@ -48,6 +48,8 @@ export function createKeyManager({
   log,
   onChange,
   routeFor = nativeRouteFor,
+  fileKeyFor = null,
+  hasFileKey = () => false,
 }) {
   /** 正在用的那一家；路线不用 key 时是 null */
   let provider = initialProvider ?? null;
@@ -293,10 +295,12 @@ export function createKeyManager({
     return current;
   }
 
-  /** 那一家这次该用哪把 key：环境变量优先（从终端临时给一把时用），其次是存着的。读不出来会抛错 */
+  /** 那一家这次该用哪把 key：环境变量优先（从终端临时给一把时用），其次是配置的服务账号文件，再其次是存着的。读不出来会抛错 */
   function keyFor(found, store) {
     const fromEnv = env[found.keyEnv]?.trim();
     if (fromEnv) return { apiKey: fromEnv, source: "env" };
+    const fromFile = fileKeyFor?.(found.id)?.trim();
+    if (fromFile) return { apiKey: fromFile, source: "env" };
     const stored = store.load();
     return stored ? { apiKey: stored, source: "stored" } : null;
   }
@@ -485,7 +489,7 @@ export function createKeyManager({
       return Object.fromEntries(
         Object.entries(keyStores).map(([id, store]) => {
           const { keyEnv } = findVendor(id);
-          return [id, env[keyEnv]?.trim() ? "env" : store.exists() ? "stored" : null];
+          return [id, env[keyEnv]?.trim() || hasFileKey(id) ? "env" : store.exists() ? "stored" : null];
         }),
       );
     },

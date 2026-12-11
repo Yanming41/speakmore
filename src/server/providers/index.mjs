@@ -21,7 +21,10 @@ export const PROVIDERS = Object.freeze([
     thinkingLevels: Object.freeze(["MINIMAL", "LOW", "MEDIUM", "HIGH"]),
     // tested：跑过成批真实录音的评测（scripts/dev/eval-prompt.mjs，60 条 × 12 遍）
     models: Object.freeze([
+      Object.freeze({ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", maker: "gemini", unverified: true }),
+      Object.freeze({ id: "gemini-3.7-flash", name: "Gemini 3.7 Flash", maker: "gemini", unverified: true }),
       Object.freeze({ id: "gemini-3.6-flash", name: "Gemini 3.6 Flash", maker: "gemini", tested: true }),
+      Object.freeze({ id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", maker: "gemini" }),
     ]),
     load: () => import("./gemini.mjs"),
     prices: () => import("./prices/gemini.mjs"),
@@ -120,16 +123,48 @@ export const formatModelChoice = ({ provider, model }) => `${provider}/${model}`
 
 const MAX_KEY_LENGTH = 512;
 
-/**
- * key 的样子对不对（不联网）。不对时返回一句说明（msg），句子里不带 key 本身。
- * 要在交给 SDK 之前拦下：带换行的 key 会让 Gemini 的 SDK 报"Headers.append: "…" is an invalid header value"，
- * 引号里是整段输入（实测），这句报错再进日志和终端，key 就漏了。各家的 key 都放在请求头里，所以规则通用。
- * @returns {{ key: string, params?: object } | null} 没问题时是 null
- */
-export function apiKeyProblem(key) {
+/** 是否是合法的 GCP Service Account JSON（用于 Vertex AI 认证） */
+export function isServiceAccountJson(key) {
+  const trimmed = String(key ?? "").trim();
+  if (!trimmed.startsWith("{")) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return (
+      Boolean(parsed) &&
+      typeof parsed === "object" &&
+      parsed.type === "service_account" &&
+      typeof parsed.project_id === "string" &&
+      parsed.project_id.length > 0 &&
+      typeof parsed.client_email === "string" &&
+      parsed.client_email.length > 0 &&
+      typeof parsed.private_key === "string" &&
+      parsed.private_key.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+function asciiKeyProblem(key) {
   if (key.length > MAX_KEY_LENGTH) return msg("key.tooLong", { length: key.length });
   if (/\s/.test(key)) return msg("key.whitespace");
   // 只该有看得见的英文字符：别的字符放不进请求头
   if (!/^[\x21-\x7e]+$/.test(key)) return msg("key.badCharacters");
   return null;
+}
+
+/**
+ * key 的样子对不对（不联网）。不对时返回一句说明（msg），句子里不带 key 本身。
+ * 要在交给 SDK 之前拦下：带换行的 key 会让 Gemini 的 SDK 报"Headers.append: "…" is an invalid header value"，
+ * 引号里是整段输入（实测），这句报错再进日志和终端，key 就漏了。各家的 key 都放在请求头里，所以规则通用。
+ * 另认 GCP Service Account JSON 和 vertex:<key>（Vertex AI 凭据）。
+ * @returns {{ key: string, params?: object } | null} 没问题时是 null
+ */
+export function apiKeyProblem(key) {
+  if (key.trimStart().startsWith("{")) return isServiceAccountJson(key) ? null : msg("key.badCharacters");
+  if (/^vertex:/i.test(key)) {
+    const inner = key.slice("vertex:".length);
+    return inner ? asciiKeyProblem(inner) : msg("key.empty");
+  }
+  return asciiKeyProblem(key);
 }

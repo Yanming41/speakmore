@@ -250,6 +250,30 @@ test("回了话但用不了（被截断）：先记账再报错，这一次是�
   assert.equal(records.length, 1);
 });
 
+test("主模型降级后 reply.failures 各自单记一笔超时/重试记录，成功那笔只算自己的延迟", async () => {
+  const { records, onCall } = recorder();
+  const { refiner } = refinerWith(
+    {
+      ...fakeClient([]),
+      async generate() {
+        return {
+          text: "好了",
+          problem: null,
+          usage: { ...USAGE, model: "gemini-3.5-flash-lite" },
+          failures: [{ model: "gemini-3.8-flash", reason: "timeout", latencyMs: 9000 }],
+        };
+      },
+    },
+    { audioTypes: ["audio/webm"], onCall },
+  );
+  await refiner.refine(Buffer.from("rec"), { mimeType: "audio/webm", audioId: "a4" });
+  assert.equal(records.length, 2);
+  assert.equal(records[0].model, "gemini-3.8-flash");
+  assert.equal(records[0].latencyMs, 9000);
+  assert.equal(records[0].costUsd, 0);
+  assert.equal(records[1].model, "gemini-3.5-flash-lite");
+});
+
 test("没回话的调用记不了账：拿不到用量", async () => {
   const { records, onCall } = recorder();
   const { refiner } = refinerWith(fakeClient([new TypeError("fetch failed")]), { audioTypes: ["audio/webm"], onCall });
@@ -423,4 +447,29 @@ test("底稿纠错：设置是 off 时完全不碰底稿", async () => {
   const { refiner } = refinerWith(client, { anchor: anchorWith("不该用到", { mode: "off" }) });
   assert.equal(await refiner.refine(Buffer.from("rec"), { mimeType: "audio/wav" }), "正常成品");
   assert.equal(client.calls[0].systemPrompt, SYSTEM_PROMPT);
+});
+
+test("底稿纠错：模型暂时不可用（503/超时）时直接回底稿，key 错照样报出来", async () => {
+  const unavailable = {
+    async generate() {
+      throw new ModelError({ kind: "unavailable", problem: "忙", detail: "503 UNAVAILABLE" });
+    },
+  };
+  const first = refinerWith(unavailable, {
+    anchor: anchorWith("远端底稿已经识别出来的内容"),
+  });
+  assert.equal(
+    await first.refiner.refine(Buffer.from("rec"), { mimeType: "audio/wav", audioId: "a2" }),
+    "远端底稿已经识别出来的内容",
+  );
+
+  const badKey = {
+    async generate() {
+      throw new ModelError({ kind: "key", problem: "key不对", detail: "401" });
+    },
+  };
+  const second = refinerWith(badKey, {
+    anchor: anchorWith("底稿"),
+  });
+  await assert.rejects(second.refiner.refine(Buffer.from("rec"), { mimeType: "audio/wav" }), { kind: "key" });
 });

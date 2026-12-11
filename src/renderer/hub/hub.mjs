@@ -7,19 +7,21 @@ import { createModePicker } from "./mode-picker.mjs";
 import { createModels } from "./models.mjs";
 import { createPresetPicker } from "./preset-picker.mjs";
 import { createSettings, fixTarget } from "./settings.mjs";
+import { createStreaming } from "./streaming.mjs";
 
-// 主窗口：对应原版的 hub.html。左边侧栏切换首页、模型和历史记录，设置是盖在上面的对话框。
+// 主窗口：对应原版的 hub.html。左边侧栏切换首页、流式识别、模型、历史记录和词典，设置是盖在上面的玻璃对话框。
 // 选哪种识别方式在首页标题旁的选单里（mode-picker.mjs），各种方式里用的模型在模型页换：两边能互相跳。
 // 模型页标题旁是推荐组合（preset-picker.mjs）：方式和模型一起换成一套。
 // 数据都在主进程：有新记录、记了新的账时它通知这里重读；能不能用、还差什么变了时也一样。
 
 const $ = (id) => document.getElementById(id);
-const ROUTES = ["home", "models", "history", "dictionary"];
+const ROUTES = ["home", "streaming", "models", "history", "dictionary"];
 
 // 页面上写死的字先按界面语言填上，下面各块再画自己的
 localize();
 
 const home = createHome();
+const streaming = createStreaming({ refresh: refreshSetup });
 const history = createHistory();
 const dictionary = createDictionary();
 const settings = createSettings({ refresh: refreshSetup });
@@ -92,6 +94,7 @@ async function refreshSetup() {
   setup = await window.speakmore.getSetup();
   renderBanner(setup);
   settings.render(setup);
+  streaming.render(setup);
   models.render(setup);
   contextOptions.render(setup);
   modePicker.render(setup);
