@@ -25,7 +25,7 @@ import java.io.File
  * 4. Sets `ascii_keyboard: en26` on `shuangjian` so toggling ascii_mode switches to 26-key English.
  */
 object ShuangjianThemeInstaller {
-    private const val MARKER = "# speakmore-14key-v8-sync"
+    private const val MARKER = "# speakmore-14key-v9-fast"
 
     private val MANAGED_DICT_NAMES = listOf(
         "speakmore_personal_cn",
@@ -115,22 +115,50 @@ translator:
     private val SHUANGJIAN_RIME_ICE_SCHEMA = """
 $MARKER
 # 双键（仿讯飞 14 键）：Q W | E R | T Y | U I | O P / A S | D F | G H | J K | L / ' | Z X | C V | B N | M
-# 同时支持三端同步中文词库+每周热词（rime_ice_sync）与 14 键英文直打（melt_eng_sync + melt_eng_shuangjian）
+# v9 极速版：零 Lua 滤镜开销 + 精简高频词库（shuangjian_sync，不含 40MB tencent 冗余库）+ 14 键直打英文（melt_eng_shuangjian）
 __include: rime_ice.schema.yaml:/
 
 schema:
   schema_id: shuangjian
   name: 双键拼音
-  version: "0.5"
-  description: 仿讯飞双键（14 键，支持三端同步中英混输与热词），基于雾凇拼音
+  version: "0.6"
+  description: 仿讯飞双键（14 键极速版，支持三端同步中英混输与热词），基于雾凇核心词库
   dependencies:
     - melt_eng_shuangjian
 
+# 覆盖 rime_ice 的重型 Lua 引擎，只保留纯 C++ 核心链路，杜绝每次按键卡顿
+engine:
+  processors:
+    - ascii_composer
+    - recognizer
+    - key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - matcher
+    - abc_segmentor
+    - punct_segmentor
+    - fallback_segmentor
+  translators:
+    - punct_translator
+    - table_translator@custom_phrase
+    - script_translator
+    - table_translator@melt_eng
+  filters:
+    - uniquifier
+
 translator:
-  dictionary: rime_ice_sync
+  dictionary: shuangjian_sync
   prism: shuangjian
-  spelling_hints: 8
-  max_sentences: 8
+  initial_quality: 1.2
+  spelling_hints: 0
+  always_show_comments: false
+  max_sentences: 2
+  enable_completion: false
   comment_format: []
 
 melt_eng:
@@ -371,10 +399,17 @@ patch:
             File(dir, "melt_eng.dict.yaml").takeIf { it.exists() } ?: File(shared, "melt_eng.dict.yaml"),
             listOf("en_dicts/en_ext", "en_dicts/en"),
         )
+        // 14 键专用极速词库：去掉 40MB+ 的 cn_dicts/tencent 与冷僻 ext，保留常用字表 + 核心高频词 + 杂项 + 三端个人词 + 1.85 万热词
+        val shuangjianCnBase = cnBase.filterNot { it.endsWith("/tencent") || it.endsWith("/ext") }
+            .ifEmpty { listOf("cn_dicts/8105", "cn_dicts/base", "cn_dicts/others") }
         val wrappers = mapOf(
+            "shuangjian_sync.dict.yaml" to buildSyncDictYaml(
+                "shuangjian_sync",
+                shuangjianCnBase + listOf("speakmore_personal_cn", "speakmore_hotwords"),
+            ),
             "rime_ice_sync.dict.yaml" to buildSyncDictYaml(
                 "rime_ice_sync",
-                cnBase + listOf("rime_ice", "speakmore_personal_cn", "speakmore_hotwords"),
+                cnBase + listOf("speakmore_personal_cn", "speakmore_hotwords"),
             ),
             "melt_eng_sync.dict.yaml" to buildSyncDictYaml(
                 "melt_eng_sync",

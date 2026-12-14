@@ -259,7 +259,7 @@ def ensure_wrapper_files(rime_dir: str) -> bool:
     )
     dict_files = {
         "rime_ice_sync.dict.yaml": build_sync_dict_yaml(
-            "rime_ice_sync", cn_base + ["rime_ice", "speakmore_personal_cn", "speakmore_hotwords"]
+            "rime_ice_sync", cn_base + ["speakmore_personal_cn", "speakmore_hotwords"]
         ).encode("utf-8"),
         "melt_eng_sync.dict.yaml": build_sync_dict_yaml(
             "melt_eng_sync", en_base + ["speakmore_personal_en", "speakmore_hotwords_en"]
