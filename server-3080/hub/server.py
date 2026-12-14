@@ -40,6 +40,9 @@ DICT_PATH = os.path.join(HUB_DIR, "dictionary.json")
 PERSONAL_RIME_PATH = os.path.join(HUB_DIR, "personal_rime.json")
 BUNDLE_DIR = os.path.join(HUB_DIR, "rime_bundle")
 SAMPLES_DIR = os.path.join(HUB_DIR, "samples")
+APK_DIR = os.path.join(HUB_DIR, "apk")
+APK_FILE = os.path.join(APK_DIR, "latest.apk")
+APK_META = os.path.join(APK_DIR, "latest.json")
 HOTWORDS_SCRIPT = os.path.join(HUB_DIR, "update_hotwords.py")
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
@@ -71,6 +74,7 @@ def sha256_bytes(b: bytes) -> str:
 def ensure_setup() -> tuple[str, sqlite3.Connection]:
     os.makedirs(SAMPLES_DIR, exist_ok=True)
     os.makedirs(BUNDLE_DIR, exist_ok=True)
+    os.makedirs(APK_DIR, exist_ok=True)
     if not os.path.exists(TOKEN_FILE):
         tok = secrets.token_hex(24)
         with open(TOKEN_FILE, "w", encoding="utf-8") as f:
@@ -391,18 +395,56 @@ class HubHandler(BaseHTTPRequestHandler):
                 by_dev = dict(DB.execute("SELECT device, COUNT(*) FROM samples GROUP BY device").fetchall())
                 dict_cnt = len(json.load(open(DICT_PATH, "r", encoding="utf-8")).get("words", []))
                 rime_manifest = get_rime_manifest_unlocked()
+            apk_meta = None
+            if os.path.exists(APK_META) and os.path.exists(APK_FILE):
+                try:
+                    apk_meta = json.load(open(APK_META, "r", encoding="utf-8"))
+                except Exception:
+                    apk_meta = None
             return self._json(200, {
                 "ok": True,
-                "version": "2.0-rime-sync",
+                "version": "2.1-rime-apk-ota",
                 "samples": total,
                 "edited": edited,
                 "by_device": by_dev,
                 "dictionary_words": dict_cnt,
                 "rime_files": {k: v["entries"] for k, v in rime_manifest["files"].items()},
                 "hotwords_updated_at": rime_manifest.get("hotwords_updated_at"),
+                "apk_latest": (
+                    {"version_code": apk_meta.get("version_code"), "version_name": apk_meta.get("version_name")}
+                    if apk_meta
+                    else None
+                ),
             })
         if not self._auth_ok():
             return self._json(401, {"error": "unauthorized"})
+        if path == "/api/v1/apk/latest":
+            if not (os.path.exists(APK_META) and os.path.exists(APK_FILE)):
+                return self._json(404, {"ok": False, "error": "no apk published yet"})
+            try:
+                meta = json.load(open(APK_META, "r", encoding="utf-8"))
+            except Exception as e:
+                return self._json(500, {"ok": False, "error": f"bad apk metadata: {e}"})
+            meta["ok"] = True
+            meta["size_bytes"] = os.path.getsize(APK_FILE)
+            meta["download_path"] = "/api/v1/apk/download"
+            return self._json(200, meta)
+        if path == "/api/v1/apk/download":
+            if not os.path.exists(APK_FILE):
+                return self._json(404, {"ok": False, "error": "apk not found"})
+            size = os.path.getsize(APK_FILE)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Disposition", 'attachment; filename="trime-speakmore-latest.apk"')
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            with open(APK_FILE, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            return
         if path == "/api/v1/dictionary":
             with _lock:
                 d = json.load(open(DICT_PATH, "r", encoding="utf-8"))

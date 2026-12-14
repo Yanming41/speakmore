@@ -14,6 +14,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.RadioGroup
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.ViewCompat
@@ -138,6 +139,98 @@ class SpeakMoreSettingsActivity : AppCompatActivity() {
                 }
             }
         }
+
+        // Self-hosted OTA update check & one-tap install via 3080 Hub (:8795)
+        val updateBtn = findViewById<Button>(R.id.speakmore_check_update)
+        updateBtn.text = "🔄 检查并自动安装更新（当前 ${AppUpdater.CURRENT_VERSION_NAME}）"
+        var pendingRelease: AppUpdater.ReleaseInfo? = null
+
+        fun startDownloadAndInstall(info: AppUpdater.ReleaseInfo) {
+            val hubUrl = syncUrlField.text.toString().trim().ifEmpty { settings.syncUrl }.ifEmpty { DEFAULT_3080_SYNC_URL }
+            val tok = settings.syncToken.orEmpty()
+            updateBtn.isEnabled = false
+            result.text = "正在从 3080 下载 ${info.versionName}（${info.sizeBytes / 1024 / 1024} MB）…"
+            thread {
+                runCatching {
+                    AppUpdater.downloadAndVerify(this, hubUrl, tok, info) { pct ->
+                        runOnUiThread { result.text = "正在下载 ${info.versionName}… $pct%" }
+                    }
+                }.onSuccess { apkFile ->
+                    runOnUiThread {
+                        updateBtn.isEnabled = true
+                        val launched = runCatching { AppUpdater.launchInstaller(this, apkFile) }
+                            .getOrElse {
+                                result.text = "调起安装器失败：${it.message}"
+                                return@runOnUiThread
+                            }
+                        result.text = if (launched) {
+                            "✓ ${info.versionName} 下载并校验通过，请点系统弹窗里的「更新」完成安装"
+                        } else {
+                            "请先打开「允许安装未知应用」开关，返回后再点一次按钮即可直接安装 ${info.versionName}"
+                        }
+                    }
+                }.onFailure { err ->
+                    runOnUiThread {
+                        updateBtn.isEnabled = true
+                        result.text = "下载更新失败：${err.message}"
+                    }
+                }
+            }
+        }
+
+        fun checkForUpdates(silentIfLatest: Boolean) {
+            val hubUrl = syncUrlField.text.toString().trim().ifEmpty { settings.syncUrl }.ifEmpty { DEFAULT_3080_SYNC_URL }
+            val tok = settings.syncToken.orEmpty()
+            if (tok.isBlank()) {
+                if (!silentIfLatest) result.text = "请先在高级设置里保存同步口令，或先点一次同步"
+                return
+            }
+            if (!silentIfLatest) {
+                updateBtn.isEnabled = false
+                result.text = "正在向 3080 Hub 检查新版 APK…"
+            }
+            thread {
+                runCatching { AppUpdater.checkLatest(hubUrl, tok) }
+                    .onSuccess { info ->
+                        runOnUiThread {
+                            updateBtn.isEnabled = true
+                            if (info.isNewer) {
+                                pendingRelease = info
+                                updateBtn.text = "⬇️ 发现新版 ${info.versionName}，点击一键下载安装"
+                                val sizeMb = String.format("%.1f", info.sizeBytes / 1024.0 / 1024.0)
+                                result.text = "发现新版本 ${info.versionName}（${sizeMb} MB）：${info.changelog}"
+                                if (!isFinishing && !isDestroyed) {
+                                    AlertDialog.Builder(this)
+                                        .setTitle("发现新版本 ${info.versionName}")
+                                        .setMessage("${info.changelog.ifBlank { "包含最新优化与修复" }}\n\n大小：${sizeMb} MB（直接从家里 3080 下载）")
+                                        .setPositiveButton("立即下载安装") { _, _ -> startDownloadAndInstall(info) }
+                                        .setNegativeButton("稍后", null)
+                                        .show()
+                                }
+                            } else if (!silentIfLatest) {
+                                result.text = "✓ 已是最新版本（${AppUpdater.CURRENT_VERSION_NAME}）"
+                            }
+                        }
+                    }
+                    .onFailure { err ->
+                        runOnUiThread {
+                            updateBtn.isEnabled = true
+                            if (!silentIfLatest) result.text = "检查更新失败：${err.message}"
+                        }
+                    }
+            }
+        }
+
+        updateBtn.setOnClickListener {
+            val cached = pendingRelease
+            if (cached != null && cached.isNewer) {
+                startDownloadAndInstall(cached)
+            } else {
+                checkForUpdates(silentIfLatest = false)
+            }
+        }
+        // Automatically check for updates in background whenever Settings opens
+        checkForUpdates(silentIfLatest = true)
 
         // One-tap scenario presets (apply & save immediately!)
         findViewById<Button>(R.id.speakmore_preset_3080_gemini).setOnClickListener {

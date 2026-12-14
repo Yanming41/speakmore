@@ -25,7 +25,7 @@ import java.io.File
  * 4. Sets `ascii_keyboard: en26` on `shuangjian` so toggling ascii_mode switches to 26-key English.
  */
 object ShuangjianThemeInstaller {
-    private const val MARKER = "# speakmore-14key-v9-fast"
+    private const val MARKER = "# speakmore-14key-v10-fulldict-nolua"
 
     private val MANAGED_DICT_NAMES = listOf(
         "speakmore_personal_cn",
@@ -115,14 +115,14 @@ translator:
     private val SHUANGJIAN_RIME_ICE_SCHEMA = """
 $MARKER
 # 双键（仿讯飞 14 键）：Q W | E R | T Y | U I | O P / A S | D F | G H | J K | L / ' | Z X | C V | B N | M
-# v9 极速版：零 Lua 滤镜开销 + 精简高频词库（shuangjian_sync，不含 40MB tencent 冗余库）+ 14 键直打英文（melt_eng_shuangjian）
+# v10：保留完整雾凇大词库（含 tencent/ext + 三端个人词 + 1.85 万热词），但彻底剔除 15+ 拖慢按键的重型 Lua 插件
 __include: rime_ice.schema.yaml:/
 
 schema:
   schema_id: shuangjian
   name: 双键拼音
-  version: "0.6"
-  description: 仿讯飞双键（14 键极速版，支持三端同步中英混输与热词），基于雾凇核心词库
+  version: "0.7"
+  description: 仿讯飞双键（14 键完整词库极速版，纯 C++ 零 Lua 插件，支持三端同步中英混输与热词）
   dependencies:
     - melt_eng_shuangjian
 
@@ -152,7 +152,7 @@ engine:
     - uniquifier
 
 translator:
-  dictionary: shuangjian_sync
+  dictionary: rime_ice_sync
   prism: shuangjian
   initial_quality: 1.2
   spelling_hints: 0
@@ -399,14 +399,7 @@ patch:
             File(dir, "melt_eng.dict.yaml").takeIf { it.exists() } ?: File(shared, "melt_eng.dict.yaml"),
             listOf("en_dicts/en_ext", "en_dicts/en"),
         )
-        // 14 键专用极速词库：去掉 40MB+ 的 cn_dicts/tencent 与冷僻 ext，保留常用字表 + 核心高频词 + 杂项 + 三端个人词 + 1.85 万热词
-        val shuangjianCnBase = cnBase.filterNot { it.endsWith("/tencent") || it.endsWith("/ext") }
-            .ifEmpty { listOf("cn_dicts/8105", "cn_dicts/base", "cn_dicts/others") }
         val wrappers = mapOf(
-            "shuangjian_sync.dict.yaml" to buildSyncDictYaml(
-                "shuangjian_sync",
-                shuangjianCnBase + listOf("speakmore_personal_cn", "speakmore_hotwords"),
-            ),
             "rime_ice_sync.dict.yaml" to buildSyncDictYaml(
                 "rime_ice_sync",
                 cnBase + listOf("speakmore_personal_cn", "speakmore_hotwords"),

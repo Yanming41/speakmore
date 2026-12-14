@@ -77,6 +77,15 @@
                     android:text="立即同步"
                     android:textSize="12sp" />
             </LinearLayout>
+
+            <Button
+                android:id="@+id/speakmore_check_update"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="🔄 检查并自动安装更新（当前 v10）"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <!-- Card 1: One-Tap Scenario Presets -->
