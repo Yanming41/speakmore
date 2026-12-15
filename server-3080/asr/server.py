@@ -318,15 +318,23 @@ def qwen3_bhpr_decode_window_unlocked(sess: StreamSession, is_final: bool) -> Tu
     forced_raw_prefix = ""
     if sess.window_step >= 2 and ASR_TEXT_TAG in sess.window_raw_decoded:
         header, body = sess.window_raw_decoded.split(ASR_TEXT_TAG, 1)
-        body_ids = tokenizer.encode(body, add_special_tokens=False)
-        k = int(sess.rollback_tokens)
-        if len(body_ids) > k:
-            while k < len(body_ids):
-                rolled = tokenizer.decode(body_ids[: len(body_ids) - k])
-                if "\ufffd" not in rolled:
-                    forced_raw_prefix = header + ASR_TEXT_TAG + rolled
-                    break
-                k += 1
+        # Guard against bilingual language-header lock-in:
+        # e.g. user starts with "OK, OK" (first 1.2s -> "language English"), then speaks Chinese.
+        # Freezing "language English" into forced_raw_prefix forces Qwen3-ASR to translate Chinese into Chinglish!
+        # Never lock a non-Chinese header while the prefix is short (<45 chars), and always re-verify language on final pass
+        # if the window was locked to non-Chinese.
+        non_zh_header = "chinese" not in header.lower()
+        skip_prefix_lock = non_zh_header and (len(body.strip()) < 45 or is_final)
+        if not skip_prefix_lock:
+            body_ids = tokenizer.encode(body, add_special_tokens=False)
+            k = int(sess.rollback_tokens)
+            if len(body_ids) > k:
+                while k < len(body_ids):
+                    rolled = tokenizer.decode(body_ids[: len(body_ids) - k])
+                    if "\ufffd" not in rolled:
+                        forced_raw_prefix = header + ASR_TEXT_TAG + rolled
+                        break
+                    k += 1
 
     prompt = base_prompt + forced_raw_prefix
     t0 = time.perf_counter()
